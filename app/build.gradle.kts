@@ -15,12 +15,20 @@ android {
         applicationId = "ru.dnsflow.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 15
-        versionName = "2.4"
+        versionCode = 16
+        versionName = "2.5"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        // Phones only: x86 builds of the native OCR/ML libraries doubled the APK size.
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        // 64-bit phones only (every phone of the last years): the native ML libraries for each
+        // extra CPU type almost double the APK, and updates download over a slow VPN.
+        ndk { abiFilters += listOf("arm64-v8a") }
+
+        // Token that may only open issues in the DnsFlow repository, for crash reports. It lives in
+        // signing/github.properties (not in git); without it crashes are kept on the phone only.
+        val githubProps = rootProject.file("signing/github.properties").takeIf { it.exists() }
+            ?.let { f -> Properties().apply { f.inputStream().use { load(it) } } }
+        buildConfigField("String", "ISSUES_TOKEN", "\"${githubProps?.getProperty("issuesToken").orEmpty()}\"")
     }
+
 
     // Release key lives in signing/ (not in git). Without it the release falls back to the debug key.
     val signingProps = rootProject.file("signing/keystore.properties").takeIf { it.exists() }
@@ -50,6 +58,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 

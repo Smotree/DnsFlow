@@ -113,8 +113,9 @@ fun ProductLine(ean: String?, product: Product?, modifier: Modifier = Modifier, 
         }
         when (product?.status) {
             LookupStatus.FOUND -> product.name?.let { Text(it, fontSize = if (large) 17.sp else 14.sp, maxLines = 2) }
-            LookupStatus.NOT_FOUND -> Text("Не найден на сайте", fontSize = 13.sp, color = ProblemRed)
-            LookupStatus.ERROR -> Text("Ошибка поиска, повторим позже", fontSize = 13.sp, color = ProblemRed)
+            // Not a problem with the box: the site just lacks this barcode, 1C still knows it.
+            LookupStatus.NOT_FOUND -> Text("Нет на сайте DNS — 1С найдёт по штрихкоду", fontSize = 13.sp, color = Color.Gray)
+            LookupStatus.ERROR -> Text("Нет связи с сайтом, повторим позже", fontSize = 13.sp, color = Color.Gray)
             LookupStatus.PENDING, null -> Row(verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 2.dp)
                 Spacer(Modifier.width(6.dp))
