@@ -1,5 +1,11 @@
 package ru.dnsflow.app.ui
 
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -63,9 +69,20 @@ fun HomeScreen(
     val summaries by remember { dao.sessionSummaries() }.collectAsState(initial = emptyList())
     val scope = rememberCoroutineScope()
     val busy = open != null || pendingCheck != null
+    var confirmNew by remember { mutableStateOf(false) }
 
+    // Acceptances opened by mistake and never scanned into do not pile up in the history.
+    LaunchedEffect(summaries, open) {
+        val now = System.currentTimeMillis()
+        summaries.filter {
+            it.placeCount == 0 && it.session.id != open?.id && it.session.syncRole == 0 && now - it.session.createdAt > EMPTY_KEEP_MS
+        }.forEach { Repo.deleteSession(it.session.id) }
+    }
+
+    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp)) {
+    // Scrolls when hints, the update and both work cards do not fit; the tiles stay at the bottom.
     Column(
-        Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp),
+        Modifier.weight(1f).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -81,7 +98,7 @@ fun HomeScreen(
             val count = summaries.firstOrNull { it.session.id == s.id }?.placeCount ?: 0
             WorkCard(
                 title = "Идёт сканирование",
-                subtitle = "${s.title}  ·  $count мест",
+                subtitle = "${s.title}  ·  ${placesCount(count)}",
                 action = "Продолжить сканирование",
                 onClick = { openReceive(s.id) },
             )
@@ -89,7 +106,7 @@ fun HomeScreen(
         pendingCheck?.let { c ->
             val total = summaries.firstOrNull { it.session.id == c.session.id }?.placeCount ?: 0
             WorkCard(
-                title = "Коды для 1С не допоказаны",
+                title = "Не все коды показаны в 1С",
                 subtitle = "${c.session.title}  ·  осталось ${c.remaining} из $total",
                 action = "Продолжить показ в 1С",
                 onClick = { openReview(c.session.id) },
@@ -97,11 +114,11 @@ fun HomeScreen(
         }
 
         BigButton("Новая приёмка", Icons.Default.Add, outlined = busy) {
-            scope.launch { openReceive(Repo.newSession()) }
+            if (open != null) confirmNew = true else scope.launch { openReceive(Repo.newSession()) }
         }
         BigButton("Присоединиться к коллеге", Icons.Default.Share, outlined = true, onClick = openJoin)
-
-        Spacer(Modifier.weight(1f))
+    }
+        Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Tile("История", Icons.Default.List, Modifier.weight(1f), onClick = openHistory)
             Tile(
@@ -112,7 +129,21 @@ fun HomeScreen(
             Tile("Настройки", Icons.Default.Settings, Modifier.weight(1f), onClick = openSettings)
         }
     }
+
+    if (confirmNew) open?.let { s ->
+        val count = summaries.firstOrNull { it.session.id == s.id }?.placeCount ?: 0
+        AlertDialog(
+            onDismissRequest = { confirmNew = false },
+            title = { Text("Начать новую приёмку?") },
+            text = { Text("Сейчас идёт «${s.title}» (${placesCount(count)}). Она останется в истории, продолжить её можно оттуда.") },
+            confirmButton = { TextButton(onClick = { confirmNew = false; scope.launch { openReceive(Repo.newSession()) } }) { Text("Начать новую") } },
+            dismissButton = { TextButton(onClick = { confirmNew = false; openReceive(s.id) }) { Text("Продолжить текущую") } },
+        )
+    }
 }
+
+/** An acceptance with no places is removed after this long (a mis-tap, not work in progress). */
+private const val EMPTY_KEEP_MS = 60 * 60 * 1000L
 
 @Composable
 private fun WorkCard(title: String, subtitle: String, action: String, onClick: () -> Unit) {
@@ -190,7 +221,11 @@ fun UpdateCard() {
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Доступна версия ${release.version}", fontWeight = FontWeight.Bold, fontSize = 17.sp)
-            if (release.notes.isNotBlank()) Text(release.notes, fontSize = 14.sp, color = Color.DarkGray, maxLines = 5)
+            // Release notes are written for GitHub: "- item" lines read as bullets here.
+            if (release.notes.isNotBlank()) Text(
+                release.notes.lines().joinToString("\n") { it.trim().replaceFirst(Regex("^[-*] "), "• ") },
+                fontSize = 14.sp, color = Color.DarkGray, maxLines = 6,
+            )
             when (val st = state) {
                 is Updater.State.Downloading -> Text("Скачивание… ${st.percent}%", fontSize = 15.sp)
                 is Updater.State.NeedsPermission ->

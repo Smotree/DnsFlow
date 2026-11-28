@@ -18,10 +18,13 @@ class ProtocolTest {
     }
 
     @Test fun helloCarriesWhoSentIt() {
-        val msg = JSONObject(Protocol.hello("uid", "Машина", team[1]).toString())
+        val msg = JSONObject(Protocol.hello("uid", "Машина", team[1], version = 17).toString())
         assertEquals(team[1], Protocol.readHelloMember(msg))
-        // Phones before 2.4 send only the title.
-        assertNull(Protocol.readHelloMember(JSONObject().put("t", "hello").put("uid", "uid").put("title", "x")))
+        assertEquals(17, Protocol.readHelloVersion(msg))
+        // Phones before 2.4 send only the title; before 2.6 no version, read as 0 (older than any).
+        val old = JSONObject().put("t", "hello").put("uid", "uid").put("title", "x")
+        assertNull(Protocol.readHelloMember(old))
+        assertEquals(0, Protocol.readHelloVersion(old))
     }
 
     @Test fun splitKeepsTheAssignmentAndTheOldFields() {

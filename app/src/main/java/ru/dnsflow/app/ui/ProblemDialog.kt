@@ -1,5 +1,7 @@
 package ru.dnsflow.app.ui
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -80,17 +82,24 @@ fun ProblemDialog(place: Place, onSave: (note: String) -> Unit, onClear: () -> U
     var note by remember { mutableStateOf(place.problemNote) }
     AlertDialog(
         onDismissRequest = onDismiss,
+        // Reasons already ticked are not lost to a tap next to the dialog.
+        properties = androidx.compose.ui.window.DialogProperties(dismissOnClickOutside = note == place.problemNote),
         title = { Text("Проблема: место ${Codes.parsePlace(place.raw).number}") },
-        text = { ProblemEditor(note) { note = it } },
+        text = {
+            // Scrolls so the field and the buttons stay reachable with the keyboard up on a small phone.
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ProblemEditor(note) { note = it }
+                if (place.problem) {
+                    TextButton(onClick = onClear, modifier = Modifier.fillMaxWidth()) { Text("Снять пометку «проблема»") }
+                }
+            }
+        },
         confirmButton = {
             Button(
                 onClick = { onSave(note) },
                 colors = ButtonDefaults.buttonColors(containerColor = ProblemRed),
             ) { Text("Сохранить") }
         },
-        dismissButton = {
-            if (place.problem) OutlinedButton(onClick = onClear) { Text("Снять пометку") }
-            else TextButton(onClick = onDismiss) { Text("Отмена") }
-        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
     )
 }

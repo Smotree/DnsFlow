@@ -47,9 +47,13 @@ fun SettingsScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var restoreError by remember { mutableStateOf(false) }
+    // The picked backup waits here until the worker confirms that today's data is replaced.
+    var restoreFrom by remember { mutableStateOf<android.net.Uri?>(null) }
+    val acceptances by remember { app.dao.sessionSummaries() }.collectAsState(initial = emptyList())
 
-    val restoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) scope.launch {
+    val restoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> restoreFrom = uri }
+    fun restore(uri: android.net.Uri) {
+        scope.launch {
             if (Export.restoreBackup(context, uri)) {
                 context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
                 exitProcess(0)
@@ -113,10 +117,16 @@ fun SettingsScreen(onBack: () -> Unit) {
                 prefs.autoLookup = it
                 if (it) app.lookup.retryFailed()
             }
-            OutlinedButton(onClick = { app.lookup.retryFailed() }, modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(
+                onClick = { app.lookup.retryFailed(); toast(context, "Поиск ненайденных запущен — идёт в фоне") },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
                 Text("Повторить поиск ненайденных")
             }
-            OutlinedButton(onClick = { app.lookup.recheckAll() }, modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(
+                onClick = { app.lookup.recheckAll(); toast(context, "Перепроверка всех товаров запущена — идёт в фоне") },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
                 Text("Перепроверить все товары")
             }
 
@@ -159,6 +169,21 @@ fun SettingsScreen(onBack: () -> Unit) {
         }
     }
 
+    restoreFrom?.let { uri ->
+        AlertDialog(
+            onDismissRequest = { restoreFrom = null },
+            title = { Text("Заменить данные копией?") },
+            text = {
+                Text(
+                    "Сейчас на телефоне ${acceptancesCount(acceptances.size)}. Они будут заменены данными из выбранного файла. " +
+                        "Текущая база на всякий случай сохранится в памяти телефона."
+                )
+            },
+            confirmButton = { TextButton(onClick = { restoreFrom = null; restore(uri) }) { Text("Заменить", color = ProblemRed) } },
+            dismissButton = { TextButton(onClick = { restoreFrom = null }) { Text("Отмена") } },
+        )
+    }
+
     if (restoreError) {
         AlertDialog(
             onDismissRequest = { restoreError = false },
@@ -181,3 +206,6 @@ private fun Toggle(title: String, subtitle: String?, initial: Boolean, onChange:
         Switch(checked = checked, onCheckedChange = { checked = it; onChange(it) })
     }
 }
+
+private fun toast(context: android.content.Context, text: String) =
+    android.widget.Toast.makeText(context.applicationContext, text, android.widget.Toast.LENGTH_SHORT).show()

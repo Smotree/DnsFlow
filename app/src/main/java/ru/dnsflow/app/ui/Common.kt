@@ -1,5 +1,6 @@
 package ru.dnsflow.app.ui
 
+import androidx.compose.foundation.layout.heightIn
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -132,12 +133,12 @@ fun CameraChip(text: String, active: Boolean, onClick: () -> Unit) {
     Text(
         text,
         color = if (active) Color.Black else Color.White,
-        fontSize = 13.sp,
+        fontSize = 15.sp,
         fontWeight = FontWeight.Medium,
-        modifier = Modifier.clip(RoundedCornerShape(16.dp))
+        modifier = Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp))
             .background(if (active) Color(0xFFFFD54F) else Color(0x99000000))
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = 16.dp, vertical = 13.dp),
     )
 }
 

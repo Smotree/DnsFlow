@@ -177,13 +177,16 @@ private fun CameraPreview(
     AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
 }
 
-/** Sound + vibration after a scan. */
+/**
+ * Sound + vibration after a scan. The beep goes on the media stream so it is heard on a phone
+ * set to vibrate; an error buzzes long twice, an OK once briefly — easy to tell apart in gloves.
+ */
 object Feedback {
-    private val tone by lazy { runCatching { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 90) }.getOrNull() }
+    private val tone by lazy { runCatching { ToneGenerator(AudioManager.STREAM_MUSIC, 100) }.getOrNull() }
 
     fun ok(context: Context) = play(context, ToneGenerator.TONE_PROP_BEEP, 120, longArrayOf(0, 60))
 
-    fun error(context: Context) = play(context, ToneGenerator.TONE_SUP_ERROR, 400, longArrayOf(0, 150, 100, 150))
+    fun error(context: Context) = play(context, ToneGenerator.TONE_SUP_ERROR, 500, longArrayOf(0, 400, 150, 400))
 
     private fun play(context: Context, toneType: Int, toneMs: Int, pattern: LongArray) {
         val prefs = App.instance.prefs

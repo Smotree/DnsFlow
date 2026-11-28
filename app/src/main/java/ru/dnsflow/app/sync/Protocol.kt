@@ -21,8 +21,11 @@ object Protocol {
     const val ROSTER = "roster"
 
     /** First message on a new link: the acceptance title and who this phone is. */
-    fun hello(uid: String, title: String, me: Member): JSONObject = JSONObject()
-        .put("t", HELLO).put("uid", uid).put("title", title).put("dev", me.id).put("name", me.name)
+    fun hello(uid: String, title: String, me: Member, version: Int): JSONObject = JSONObject()
+        .put("t", HELLO).put("uid", uid).put("title", title).put("dev", me.id).put("name", me.name).put("ver", version)
+
+    /** App version (versionCode) of the sender of a hello; 0 from phones before 2.6. */
+    fun readHelloVersion(msg: JSONObject): Int = msg.optInt("ver")
 
     /** The sender of a hello; null from phones before 2.4, which do not send their id. */
     fun readHelloMember(msg: JSONObject): Member? =

@@ -1,5 +1,6 @@
 package ru.dnsflow.app.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import ru.dnsflow.app.data.Search
@@ -102,6 +103,11 @@ fun ReceiveScreen(
     // The EAN being waited for belongs to a separate piece, not to the box.
     var pieceEan by rememberSaveable { mutableStateOf(false) }
     val withPermissions = rememberSyncPermissions()
+    val undo = rememberUndoBar()
+    // Search over the list; while it is open the camera rests and Back closes the search.
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    BackHandler(enabled = searching) { searching = false; query = "" }
     ResumeSync(sessionId)
     val awaitingPlace = places.firstOrNull { it.id == awaitingEanFor }
 
@@ -126,6 +132,8 @@ fun ReceiveScreen(
     fun handlePlace(raw: String, format: String) {
         // Scanning the next cargo place instead of an EAN skips the EAN of the previous one.
         val skipped = awaitingPlace?.takeIf { !pieceEan }?.let { Codes.parsePlace(it.raw).number }
+        val waitingFor = awaitingEanFor
+        val wasPiece = pieceEan
         repeatOf = null
         pieceEan = false
         scope.launch {
@@ -142,7 +150,11 @@ fun ReceiveScreen(
                         info("${before}✓ Место $n принято (№${r.place.position})")
                     }
                 }
-                is Repo.AddResult.Duplicate -> {
+                // The label of the place whose EAN we wait for, caught again while aiming: keep waiting.
+                is Repo.AddResult.Duplicate -> if (r.place.id == waitingFor) {
+                    pieceEan = wasPiece
+                    info("Это то же место ${Codes.parsePlace(raw).number} — сканируйте EAN товара")
+                } else {
                     val who = r.place.scannedBy.takeIf { it.isNotBlank() }?.let { ", отсканировал «$it»" } ?: ""
                     awaitingEanFor = null
                     repeatOf = r.place
@@ -194,6 +206,7 @@ fun ReceiveScreen(
     var menu by remember { mutableStateOf(false) }
     val problems = places.count { it.problem && !it.problemResolved }
 
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().background(Color(0xFFF4F4F4))) {
         // Top bar: what this is and how far along; rarely needed actions live in the menu.
         Row(
@@ -204,7 +217,7 @@ fun ReceiveScreen(
             Column(Modifier.weight(1f)) {
                 Text(session?.title ?: "", color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1)
                 Text(
-                    "${places.size} мест" + (if (problems > 0) "  ·  проблем: $problems" else ""),
+                    placesCount(places.size) + (if (problems > 0) "  ·  проблем: $problems" else ""),
                     color = Color.White, fontSize = 13.sp,
                 )
             }
@@ -223,6 +236,7 @@ fun ReceiveScreen(
                             askEan = !askEan
                             app.prefs.askEan = askEan
                             if (!askEan) awaitingEanFor = null
+                            info(modeText(askEan))
                         },
                     )
                 }
@@ -230,23 +244,26 @@ fun ReceiveScreen(
         }
         SyncBanner(sessionId) { showShare = true }
 
-        Box(Modifier.fillMaxWidth().height(250.dp)) {
+        Box(Modifier.fillMaxWidth().height(if (searching) 120.dp else 250.dp)) {
             ScannerView(
                 modifier = Modifier.fillMaxSize(),
-                paused = selected != null || confirmFinish || showShare || problemFor != null,
+                paused = selected != null || confirmFinish || showShare || problemFor != null || searching,
                 torch = torch,
                 pick = { codes ->
                     codes.firstOrNull { Sync.isInvite(it.first) } ?: Codes.pick(codes, waitingForEan = awaitingEanFor != null)
                 },
                 onCode = { raw, format -> handleCode(raw, format) },
             )
-            // Camera controls right on the picture: light and the scanning mode.
-            Row(Modifier.align(Alignment.TopEnd).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            // Camera controls on the picture, far apart: the mode on the left, the light on the right.
+            Box(Modifier.align(Alignment.TopStart).padding(8.dp)) {
                 CameraChip(if (askEan) "место + EAN" else "только места", active = !askEan) {
                     askEan = !askEan
                     app.prefs.askEan = askEan
                     if (!askEan) awaitingEanFor = null
+                    info(modeText(askEan))
                 }
+            }
+            Box(Modifier.align(Alignment.TopEnd).padding(8.dp)) {
                 CameraChip(if (torch) "свет вкл" else "свет", active = torch) { torch = !torch }
             }
         }
@@ -319,8 +336,6 @@ fun ReceiveScreen(
             }
         }
 
-        var searching by rememberSaveable { mutableStateOf(false) }
-        var query by rememberSaveable { mutableStateOf("") }
         val shown = remember(places, productMap, query) {
             val q = SearchQuery.of(query)
             places.asReversed().filter { Search.matches(it, productMap[it.ean], q) }
@@ -351,6 +366,8 @@ fun ReceiveScreen(
             modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp).height(56.dp),
         ) { Text("Готово — показать коды для 1С", fontSize = 17.sp) }
     }
+    UndoBarHost(undo, Modifier.align(Alignment.BottomCenter).padding(bottom = 80.dp))
+    }
 
     selected?.let { p ->
         PlaceActionsDialog(
@@ -358,12 +375,12 @@ fun ReceiveScreen(
             onDismiss = { selected = null },
             onScanEan = { awaitingEanFor = p.id; pieceEan = false; info("Сканируйте EAN для места ${Codes.parsePlace(p.raw).number}"); selected = null },
             onScanPieceEan = { awaitingEanFor = p.id; pieceEan = true; info("Сканируйте EAN отдельной части"); selected = null },
-            onRemoveEan = { scope.launch { Repo.attachEan(p.id, null, null) }; selected = null },
+            onRemoveEan = { selected = null; removeEanWithUndo(p, undo) },
             onProblem = { flag, note -> scope.launch { Repo.setProblem(p.id, flag, note) }; selected = null },
             onDelete = {
-                scope.launch { Repo.deletePlace(p.id) }
                 if (awaitingEanFor == p.id) awaitingEanFor = null
                 selected = null
+                deleteWithUndo(p, undo)
             },
         )
     }
@@ -438,27 +455,53 @@ fun PlaceCard(
     }
 }
 
+/** What the scan-mode switch just did, said on the step panel. */
+private fun modeText(askEan: Boolean) =
+    if (askEan) "Режим: место + EAN — после места спросим EAN товара" else "Режим: только места — EAN не спрашивается"
+
+/** Deletes a place at once; "Вернуть" brings it back for a few seconds. */
+fun deleteWithUndo(p: Place, undo: UndoBar) {
+    App.instance.scope.launch { Repo.deletePlace(p.id) }
+    undo.offer("Место ${Codes.parsePlace(p.raw).number} удалено") { Repo.restorePlace(p.id) }
+}
+
+/** Unbinds the EAN at once; "Вернуть" puts the same EAN back. */
+fun removeEanWithUndo(p: Place, undo: UndoBar) {
+    val ean = p.ean ?: return
+    App.instance.scope.launch { Repo.attachEan(p.id, null, null) }
+    undo.offer("EAN $ean отвязан от места ${Codes.parsePlace(p.raw).number}") { Repo.attachEan(p.id, ean, p.eanFormat) }
+}
+
+/**
+ * Everything about one place. The same dialog opens on a tap in every list; [onShowCode], when
+ * given, is the first button. Deleting and unbinding the EAN act at once (with "Вернуть").
+ */
 @Composable
 fun PlaceActionsDialog(
     place: Place,
     onDismiss: () -> Unit,
     onScanEan: (() -> Unit)?,
+    onShowCode: (() -> Unit)? = null,
     onScanPieceEan: (() -> Unit)? = null,
     onRemoveEan: () -> Unit,
     onProblem: (Boolean, String) -> Unit,
     onDelete: (() -> Unit)?,
 ) {
     var note by remember { mutableStateOf(place.problemNote) }
-    var confirmDelete by remember { mutableStateOf(false) }
     val info = Codes.parsePlace(place.raw)
     AlertDialog(
         onDismissRequest = onDismiss,
+        // A typed problem note is not thrown away by a tap next to the dialog.
+        properties = androidx.compose.ui.window.DialogProperties(dismissOnClickOutside = note == place.problemNote),
         title = { Text("Место ${info.number}") },
         text = {
             Column(
                 Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                onShowCode?.let {
+                    Button(onClick = it, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Показать QR и EAN для 1С", fontSize = 16.sp) }
+                }
                 info.printedAt?.let { Text("Этикетка от $it", fontSize = 13.sp, color = Color.Gray) }
                 Text("Код: ${place.raw}", fontSize = 12.sp, color = Color.Gray)
                 Text("Проблема", fontWeight = FontWeight.Bold)
@@ -469,7 +512,7 @@ fun PlaceActionsDialog(
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text(if (place.problem) "Сохранить проблему" else "Пометить проблемным") }
                 if (place.problem) {
-                    OutlinedButton(onClick = { onProblem(false, "") }, modifier = Modifier.fillMaxWidth()) { Text("Снять пометку") }
+                    TextButton(onClick = { onProblem(false, "") }, modifier = Modifier.fillMaxWidth()) { Text("Снять пометку «проблема»") }
                 }
                 // Live copy so photos added from this dialog show up right away.
                 val live by remember(place.id) { App.instance.dao.placeFlow(place.id) }.collectAsState(initial = place)
@@ -491,13 +534,13 @@ fun PlaceActionsDialog(
                         Text(if (place.ean == null) "Сканировать EAN" else "Пересканировать EAN")
                     }
                 }
+                // Rare and destructive: set apart from the buttons above.
+                if (place.ean != null || onDelete != null) HorizontalDivider(Modifier.padding(vertical = 8.dp))
                 if (place.ean != null) {
-                    OutlinedButton(onClick = onRemoveEan, modifier = Modifier.fillMaxWidth()) { Text("Отвязать EAN") }
+                    TextButton(onClick = onRemoveEan, modifier = Modifier.fillMaxWidth()) { Text("Отвязать EAN ${place.ean}") }
                 }
                 if (onDelete != null) {
-                    TextButton(onClick = { if (confirmDelete) onDelete() else confirmDelete = true }) {
-                        Text(if (confirmDelete) "Точно удалить?" else "Удалить место", color = ProblemRed)
-                    }
+                    TextButton(onClick = onDelete, modifier = Modifier.fillMaxWidth()) { Text("Удалить место", color = ProblemRed) }
                 }
             }
         },

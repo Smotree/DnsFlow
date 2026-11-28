@@ -11,5 +11,11 @@ fun ruPlural(n: Int, one: String, few: String, many: String): String = when {
 /** "2 телефона", "5 телефонов": the team size as people read it. */
 fun teamCount(n: Int): String = "$n " + ruPlural(n, "телефон", "телефона", "телефонов")
 
+/** "1 место", "2 места", "5 мест". */
+fun placesCount(n: Int): String = "$n " + ruPlural(n, "место", "места", "мест")
+
+/** "1 приёмка", "2 приёмки", "5 приёмок". */
+fun acceptancesCount(n: Int): String = "$n " + ruPlural(n, "приёмка", "приёмки", "приёмок")
+
 /** "3 части", "5 частей". */
 fun partsCount(n: Int): String = "$n " + ruPlural(n, "часть", "части", "частей")

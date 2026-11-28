@@ -59,7 +59,10 @@ object Repo {
     }
 
     suspend fun setProblem(placeId: Long, problem: Boolean, note: String? = null) {
-        change(placeId, Merge.Group.PROBLEM) { it.copy(problem = problem, problemNote = note ?: it.problemNote, problemResolved = false) }
+        change(placeId, Merge.Group.PROBLEM) {
+            // Editing the note of a solved problem keeps it solved; a new mark starts unsolved.
+            it.copy(problem = problem, problemNote = note ?: it.problemNote, problemResolved = problem && it.problem && it.problemResolved)
+        }
     }
 
     suspend fun setResolved(placeId: Long, resolved: Boolean) {
@@ -114,6 +117,12 @@ object Repo {
         renumber(p.sessionId)
     }
 
+    /** Undo of [deletePlace]: the place comes back with everything it had. */
+    suspend fun restorePlace(placeId: Long) {
+        val p = change(placeId, Merge.Group.DELETED) { it.copy(deleted = false) } ?: return
+        renumber(p.sessionId)
+    }
+
     private val store get() = PlaceStore(app.db) { app.prefs.deviceName }
 
     /** Applies places received from another phone (rules in [Merge]). */
@@ -151,6 +160,25 @@ object Repo {
 
     suspend fun renameSession(id: Long, title: String) {
         dao.session(id)?.let { dao.updateSession(it.copy(title = title)) }
+    }
+
+    /**
+     * Moves the places of acceptance [fromId] into [intoId] (joining a colleague's acceptance)
+     * and removes [fromId]. Photos stay: their files are kept and their names follow the places.
+     */
+    suspend fun absorbSession(fromId: Long, intoId: Long) {
+        val from = dao.placesWithDeleted(fromId)
+        applyRemote(intoId, from)
+        val into = dao.placesWithDeleted(intoId).associateBy { it.raw }
+        for (p in from) {
+            val names = p.photos.lines().filter { it.isNotBlank() }
+            val target = into[p.raw] ?: continue
+            if (names.isEmpty()) continue
+            val merged = (target.photos.lines().filter { it.isNotBlank() } + names).distinct().joinToString("\n")
+            if (merged != target.photos) dao.updatePlace(target.copy(photos = merged))
+        }
+        dao.deletePlacesOf(fromId)
+        dao.deleteSessionRow(fromId)
     }
 
     suspend fun deleteSession(id: Long) {

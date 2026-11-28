@@ -1,5 +1,6 @@
 package ru.dnsflow.app.sync
 
+import ru.dnsflow.app.BuildConfig
 import android.Manifest
 import android.bluetooth.BluetoothManager
 import android.content.pm.PackageManager
@@ -83,6 +84,8 @@ object Sync {
         val me: Member? = null,
         /** The team as the host last sent it (guests only). */
         val roster: List<Member> = emptyList(),
+        /** Linked phones with an older app: they may still lose data or switch Wi-Fi on. */
+        val outdated: List<String> = emptyList(),
     ) {
         /** Every phone of the shared acceptance, this one included, the host first. */
         val team: List<Member>
@@ -191,7 +194,7 @@ object Sync {
             return
         }
         client.startAdvertising(endpointName(session.uid), SERVICE_ID, lifecycle, link().advertising())
-            .addOnFailureListener { fail("Не удалось включить приём подключений", it) }
+            .addOnFailureListener { fail("не удалось включить приём подключений", it) }
     }
 
     // ---- Guest ----
@@ -210,8 +213,7 @@ object Sync {
         val sessionId = when {
             existing != null && from != null && from.id != existing.id -> {
                 // Both exist: move this acceptance's places into the shared one.
-                Repo.applyRemote(existing.id, dao.placesWithDeleted(from.id))
-                Repo.deleteSession(from.id)
+                Repo.absorbSession(from.id, existing.id)
                 existing.id
             }
             existing != null -> existing.id
@@ -261,7 +263,7 @@ object Sync {
 
             override fun onEndpointLost(endpointId: String) {}
         }, link().discovery())
-            .addOnFailureListener { fail("Не удалось начать поиск телефона", it) }
+            .addOnFailureListener { fail("не удалось начать поиск телефона", it) }
     }
 
     /** Leaves the shared mode for good (the user pressed "disconnect"). */
@@ -346,6 +348,10 @@ object Sync {
         if (msg.optString("uid") != s.uid) return
         when (msg.optString("t")) {
             Protocol.HELLO -> {
+                if (Protocol.readHelloVersion(msg) < BuildConfig.VERSION_CODE) {
+                    val name = msg.optString("name").ifBlank { s.peers.firstOrNull { it.id == from }?.name ?: "коллеги" }
+                    _state.update { st -> st.copy(outdated = (st.outdated + name).distinct()) }
+                }
                 Protocol.readHelloMember(msg)?.let { member ->
                     _state.update { st -> st.copy(peers = st.peers.map { if (it.id == from) it.copy(member = member) else it }) }
                     broadcastRoster()
@@ -402,7 +408,7 @@ object Sync {
     private suspend fun sendFullState(endpointId: String) {
         val s = _state.value
         val session = app.dao.session(s.sessionId) ?: return
-        sendTo(listOf(endpointId), Protocol.hello(s.uid, session.title, me()))
+        sendTo(listOf(endpointId), Protocol.hello(s.uid, session.title, me(), BuildConfig.VERSION_CODE))
         val places = app.dao.placesWithDeleted(s.sessionId)
         places.chunked(Protocol.CHUNK).forEach { sendTo(listOf(endpointId), Protocol.places(s.uid, it, myName())) }
         val eans = places.mapNotNull { it.ean }.toSet()
@@ -474,6 +480,15 @@ object Sync {
 
     private fun fail(text: String, e: Exception) {
         Log.w(TAG, text, e)
-        _state.update { it.copy(error = "$text: ${e.message}", searching = false) }
+        _state.update { it.copy(error = "$text — ${plainReason(e)}", searching = false) }
+    }
+
+    /** Nearby's status codes in words a worker can act on; the raw code stays in the log. */
+    private fun plainReason(e: Exception): String = when ((e as? com.google.android.gms.common.api.ApiException)?.statusCode) {
+        8007 -> "Bluetooth не отвечает: выключите и снова включите его, затем нажмите здесь"
+        8034, 8033, 8032 -> "нет разрешений «Устройства поблизости» или «Местоположение»: нажмите здесь"
+        8001, 8002 -> "связь уже запускается, подождите несколько секунд"
+        8011, 8012 -> "второй телефон пропал из виду: держите телефоны рядом"
+        else -> "нажмите здесь, чтобы попробовать ещё раз"
     }
 }

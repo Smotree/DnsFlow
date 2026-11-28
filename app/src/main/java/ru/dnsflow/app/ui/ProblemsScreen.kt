@@ -1,5 +1,7 @@
 package ru.dnsflow.app.ui
 
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -89,6 +91,8 @@ fun ProblemsScreen(
     }
     val open = inScope?.let(ProblemFilter::openCount) ?: 0
 
+    val undo = rememberUndoBar()
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().background(Surfaces.Screen)) {
         TopBar(
             "Проблемные места",
@@ -103,11 +107,17 @@ fun ProblemsScreen(
                 all, sessions, selected, inScope, shown, open, productMap, query,
                 onQuery = { query = it },
                 onSelect = { chosen = it },
-                onResolved = { id, resolved -> scope.launch { Repo.setResolved(id, resolved) } },
+                onResolved = { id, resolved ->
+                    scope.launch { Repo.setResolved(id, resolved) }
+                    // The checkbox is easy to hit while aiming at the row: say what happened, allow undo.
+                    undo.offer(if (resolved) "Проблема отмечена решённой" else "Проблема снова не решена") { Repo.setResolved(id, !resolved) }
+                },
                 openReview = openReview,
                 reviewProblems = reviewProblems,
             )
         }
+    }
+    UndoBarHost(undo, Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp))
     }
 }
 
