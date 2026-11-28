@@ -23,6 +23,8 @@ object Dimens {
     val IconSize = 20.dp
     /** Tallest a help dialog gets before it scrolls. */
     val HelpMaxHeight = 480.dp
+    /** Number between the − and + buttons of a stepper. */
+    val StepperValueWidth = 32.dp
     /** Rows of the "jump to place" list. */
     val JumpRowPadding = 10.dp
     val JumpPositionWidth = 44.dp

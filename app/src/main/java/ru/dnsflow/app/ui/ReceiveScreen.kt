@@ -179,6 +179,18 @@ fun ReceiveScreen(
         }
     }
 
+    // Another phone of the team split the 1C check: say which part is this phone's.
+    val split = session?.let { it.splitParts to it.myPart }
+    var lastSplit by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    LaunchedEffect(split) {
+        if (split == null) return@LaunchedEffect
+        val (parts, mine) = split
+        if (lastSplit != null && lastSplit != split && parts > 1) {
+            info(if (mine > 0) "Коды для 1С разделены: ваша часть $mine из $parts" else "Коды для 1С разделены на ${partsCount(parts)}")
+        }
+        lastSplit = split
+    }
+
     var menu by remember { mutableStateOf(false) }
     val problems = places.count { it.problem && !it.problemResolved }
 
@@ -367,20 +379,20 @@ fun ReceiveScreen(
 
     if (showShare) ShareDialog(sessionId, onDismiss = { showShare = false }, onJoinOther = { openJoin(sessionId) })
 
-    if (confirmFinish) {
-        AlertDialog(
-            onDismissRequest = { confirmFinish = false },
-            title = { Text("Завершить сканирование?") },
-            text = {
-                Text("Мест: ${places.size}, проблемных: ${places.count { it.problem }}.\nДальше коды будут показаны по порядку для сканирования в 1С. Вернуться к сканированию можно из истории.")
+    if (confirmFinish) session?.let { current ->
+        FinishScanDialog(
+            session = current,
+            places = places,
+            onFinish = { plan ->
+                confirmFinish = false
+                scope.launch {
+                    // The split is saved before the review opens, so it starts on this phone's part.
+                    plan?.let { Sync.applySplit(it) }
+                    Repo.finishSession(sessionId)
+                    openReview()
+                }
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmFinish = false
-                    scope.launch { Repo.finishSession(sessionId); openReview() }
-                }) { Text("Завершить") }
-            },
-            dismissButton = { TextButton(onClick = { confirmFinish = false }) { Text("Отмена") } },
+            onDismiss = { confirmFinish = false },
         )
     }
 }

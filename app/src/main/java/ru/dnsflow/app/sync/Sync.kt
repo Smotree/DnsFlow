@@ -1,25 +1,21 @@
 package ru.dnsflow.app.sync
 
 import android.Manifest
+import android.bluetooth.BluetoothManager
 import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.google.android.gms.nearby.Nearby
-import com.google.android.gms.nearby.connection.AdvertisingOptions
-import com.google.android.gms.nearby.connection.ConnectionOptions
-import com.google.android.gms.nearby.connection.ConnectionType
 import com.google.android.gms.nearby.connection.ConnectionInfo
 import com.google.android.gms.nearby.connection.ConnectionLifecycleCallback
 import com.google.android.gms.nearby.connection.ConnectionResolution
 import com.google.android.gms.nearby.connection.ConnectionsClient
 import com.google.android.gms.nearby.connection.DiscoveredEndpointInfo
-import com.google.android.gms.nearby.connection.DiscoveryOptions
 import com.google.android.gms.nearby.connection.EndpointDiscoveryCallback
 import com.google.android.gms.nearby.connection.Payload
 import com.google.android.gms.nearby.connection.PayloadCallback
 import com.google.android.gms.nearby.connection.PayloadTransferUpdate
-import com.google.android.gms.nearby.connection.Strategy
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -42,11 +38,14 @@ import ru.dnsflow.app.sync.Protocol.str
 
 /**
  * Live shared acceptance between phones standing next to each other, over Google Nearby
- * Connections (Bluetooth + Wi‑Fi, no internet or router needed). One phone hosts and shows an
+ * Connections (Bluetooth; Wi‑Fi only if allowed in the settings, see [LinkOptions]; no internet
+ * or router needed). One phone hosts and shows an
  * invite QR; the others scan it and join. Every scan or edit is sent right away, the host
  * relays it to the rest, and on every (re)connect the full lists are exchanged both ways, so
  * whatever was done while out of range is caught up. Each phone always keeps its own full copy.
  * The shared mode is remembered per acceptance and resumes after an app restart.
+ * The host also tells everyone who is in the team, so any phone can split the 1C check between
+ * all of them ([applySplit]).
  */
 object Sync {
     private const val TAG = "Sync"
@@ -55,8 +54,24 @@ object Sync {
     private const val ROLE_HOST = 1
     private const val ROLE_GUEST = 2
 
+    /** Id of the host in a guest's team before the host told who it is (hosts before 2.4 never do). */
+    private const val UNKNOWN_HOST_ID = "host"
+    /** Prefix of a member id made from the link id, for phones before 2.4 that send no own id. */
+    private const val LINK_ID_PREFIX = "link:"
+    private const val NO_PERMISSIONS = "нет разрешений «Устройства поблизости» и «Местоположение» — нажмите здесь"
+    private const val BLUETOOTH_OFF = "включите Bluetooth — нажмите здесь"
+    private const val RETRY_SEARCH_MS = 20_000L
+    private const val RETRY_AFTER_DROP_MS = 2_000L
+    private const val RENUMBER_DELAY_MS = 400L
+    private const val PRODUCTS_PER_MESSAGE = 100
+
     enum class Role { NONE, HOST, GUEST }
-    data class Peer(val id: String, val name: String)
+
+    /** A phone linked directly to this one; [member] arrives with its hello. */
+    data class Peer(val id: String, val name: String, val member: Member? = null) {
+        fun asMember(): Member = member ?: Member(LINK_ID_PREFIX + id, name)
+    }
+
     data class State(
         val role: Role = Role.NONE,
         val sessionId: Long = 0,
@@ -65,7 +80,23 @@ object Sync {
         val peers: List<Peer> = emptyList(),
         val searching: Boolean = false,
         val error: String? = null,
-    )
+        val me: Member? = null,
+        /** The team as the host last sent it (guests only). */
+        val roster: List<Member> = emptyList(),
+    ) {
+        /** Every phone of the shared acceptance, this one included, the host first. */
+        val team: List<Member>
+            get() = when (role) {
+                Role.NONE -> emptyList()
+                Role.HOST -> listOfNotNull(me) + peers.map { it.asMember() }
+                Role.GUEST -> roster.ifEmpty {
+                    listOf(peers.firstOrNull()?.asMember() ?: Member(UNKNOWN_HOST_ID, hostName)) + listOfNotNull(me)
+                }
+            }
+
+        /** At least one other phone is linked right now. */
+        val connected: Boolean get() = peers.isNotEmpty()
+    }
 
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state
@@ -74,14 +105,10 @@ object Sync {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val client: ConnectionsClient by lazy { Nearby.getConnectionsClient(app) }
     private val names = mutableMapOf<String, String>()
-    private val strategy = Strategy.P2P_STAR
-
-    /**
-     * Never switch the phone's Wi-Fi or Bluetooth on or off to speed the link up: the acceptance
-     * data is small, and phones turned Wi-Fi on by themselves during joint work.
-     */
-    private const val QUIET = ConnectionType.NON_DISRUPTIVE
     private var watchdog: Job? = null
+
+    /** Read on every start, so a change in the settings applies from the next connection. */
+    private fun link() = LinkOptions(app.prefs.syncUseWifi)
 
     val permissions: Array<String>
         get() = buildList {
@@ -105,7 +132,19 @@ object Sync {
         ContextCompat.checkSelfPermission(app, it) == PackageManager.PERMISSION_GRANTED
     }
 
+    /** Bluetooth is switched on (or not needed: Wi-Fi is allowed). */
+    fun bluetoothReady(): Boolean = !link().needsBluetooth ||
+        runCatching { app.getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled }.getOrNull() != false
+
+    /** What stops the link from starting, as a banner text; null when it can start. */
+    private fun startProblem(): String? = when {
+        !hasPermissions() -> NO_PERMISSIONS
+        !bluetoothReady() -> BLUETOOTH_OFF
+        else -> null
+    }
+
     private fun myName() = app.prefs.deviceName
+    private fun me() = Member(app.prefs.deviceId, myName())
     private fun tag(uid: String) = uid.take(8)
     private fun endpointName(uid: String) = tag(uid) + "|" + myName()
     private fun displayName(endpointName: String) = endpointName.substringAfter('|')
@@ -146,15 +185,13 @@ object Sync {
 
     private fun startHost(session: Session) {
         disconnectAll()
-        _state.value = State(Role.HOST, session.id, session.uid, myName())
-        if (!hasPermissions()) {
-            _state.update { it.copy(error = "нет разрешений «Устройства поблизости» и «Местоположение» — нажмите здесь") }
+        _state.value = State(Role.HOST, session.id, session.uid, myName(), me = me())
+        startProblem()?.let { problem ->
+            _state.update { it.copy(error = problem) }
             return
         }
-        client.startAdvertising(
-            endpointName(session.uid), SERVICE_ID, lifecycle,
-            AdvertisingOptions.Builder().setStrategy(strategy).setConnectionType(QUIET).build(),
-        ).addOnFailureListener { fail("Не удалось включить приём подключений", it) }
+        client.startAdvertising(endpointName(session.uid), SERVICE_ID, lifecycle, link().advertising())
+            .addOnFailureListener { fail("Не удалось включить приём подключений", it) }
     }
 
     // ---- Guest ----
@@ -190,13 +227,13 @@ object Sync {
 
     private fun startGuest(sessionId: Long, uid: String, hostName: String) {
         disconnectAll()
-        _state.value = State(Role.GUEST, sessionId, uid, hostName)
+        _state.value = State(Role.GUEST, sessionId, uid, hostName, me = me())
         discover()
         // Keep looking while the host is out of range; reconnects as soon as it is back.
         watchdog?.cancel()
         watchdog = scope.launch {
             while (isActive && _state.value.role == Role.GUEST) {
-                delay(20_000)
+                delay(RETRY_SEARCH_MS)
                 if (_state.value.role == Role.GUEST && _state.value.peers.isEmpty()) discover()
             }
         }
@@ -205,8 +242,8 @@ object Sync {
     private fun discover() {
         val s = _state.value
         if (s.role != Role.GUEST) return
-        if (!hasPermissions()) {
-            _state.update { it.copy(searching = false, error = "нет разрешений «Устройства поблизости» и «Местоположение» — нажмите здесь") }
+        startProblem()?.let { problem ->
+            _state.update { it.copy(searching = false, error = problem) }
             return
         }
         if (!locationOn()) {
@@ -218,15 +255,12 @@ object Sync {
         client.startDiscovery(SERVICE_ID, object : EndpointDiscoveryCallback() {
             override fun onEndpointFound(endpointId: String, info: DiscoveredEndpointInfo) {
                 if (!info.endpointName.startsWith(tag(s.uid) + "|")) return
-                client.requestConnection(
-                    endpointName(s.uid), endpointId, lifecycle,
-                    ConnectionOptions.Builder().setConnectionType(QUIET).build(),
-                )
+                client.requestConnection(endpointName(s.uid), endpointId, lifecycle, link().connection())
                     .addOnFailureListener { Log.w(TAG, "request failed", it) }
             }
 
             override fun onEndpointLost(endpointId: String) {}
-        }, DiscoveryOptions.Builder().setStrategy(strategy).build())
+        }, link().discovery())
             .addOnFailureListener { fail("Не удалось начать поиск телефона", it) }
     }
 
@@ -276,19 +310,21 @@ object Sync {
                 it.copy(peers = it.peers.filter { p -> p.id != endpointId } + Peer(endpointId, names[endpointId] ?: "?"), searching = false)
             }
             if (_state.value.role == Role.GUEST) client.stopDiscovery()
+            broadcastRoster()
             scope.launch { sendFullState(endpointId) }
         }
 
         override fun onDisconnected(endpointId: String) {
             names.remove(endpointId)
             _state.update { it.copy(peers = it.peers.filter { p -> p.id != endpointId }) }
+            broadcastRoster()
             if (_state.value.role == Role.GUEST) retryDiscovery()
         }
     }
 
     private fun retryDiscovery() {
         scope.launch {
-            delay(2000)
+            delay(RETRY_AFTER_DROP_MS)
             if (_state.value.role == Role.GUEST && _state.value.peers.isEmpty()) discover()
         }
     }
@@ -309,13 +345,18 @@ object Sync {
         val s = _state.value
         if (msg.optString("uid") != s.uid) return
         when (msg.optString("t")) {
-            "hello" -> if (s.role == Role.GUEST) {
-                app.dao.session(s.sessionId)?.let { local ->
+            Protocol.HELLO -> {
+                Protocol.readHelloMember(msg)?.let { member ->
+                    _state.update { st -> st.copy(peers = st.peers.map { if (it.id == from) it.copy(member = member) else it }) }
+                    broadcastRoster()
+                }
+                if (s.role == Role.GUEST) app.dao.session(s.sessionId)?.let { local ->
                     val title = msg.optString("title")
                     if (title.isNotBlank() && local.title != title) app.dao.updateSession(local.copy(title = title))
                 }
             }
-            "places" -> {
+            Protocol.ROSTER -> if (s.role == Role.GUEST) _state.update { it.copy(roster = Protocol.readRoster(msg)) }
+            Protocol.PLACES -> {
                 val res = Repo.applyRemote(s.sessionId, Protocol.readPlaces(msg), renumber = false)
                 if (res.reorder) scheduleRenumber(s.sessionId)
                 // Places marked as a problem here go back to everyone, the sender included.
@@ -326,7 +367,7 @@ object Sync {
                     send(res.changed.filter { it.id !in conflictIds }, except = from)
                 }
             }
-            "products" -> {
+            Protocol.PRODUCTS -> {
                 val arr = msg.getJSONArray("items")
                 for (i in 0 until arr.length()) {
                     val o = arr.getJSONObject(i)
@@ -337,7 +378,13 @@ object Sync {
                     }
                 }
             }
-            "split" -> Repo.setMyPart(s.sessionId, msg.optInt("parts"), msg.optInt("part"))
+            Protocol.SPLIT -> {
+                val plan = Protocol.readSplit(msg) ?: return
+                // Phones before 2.4 send only this phone's part, newer ones the whole assignment.
+                val mine = s.me?.id?.let { plan.assignment[it] } ?: msg.optInt("part")
+                saveMyPart(s.sessionId, plan.parts, mine)
+                if (s.role == Role.HOST) sendSplit(plan, except = from)
+            }
         }
     }
 
@@ -347,7 +394,7 @@ object Sync {
     private fun scheduleRenumber(sessionId: Long) {
         renumberJob?.cancel()
         renumberJob = scope.launch {
-            delay(400)
+            delay(RENUMBER_DELAY_MS)
             Repo.renumber(sessionId)
         }
     }
@@ -355,13 +402,13 @@ object Sync {
     private suspend fun sendFullState(endpointId: String) {
         val s = _state.value
         val session = app.dao.session(s.sessionId) ?: return
-        sendTo(listOf(endpointId), JSONObject().put("t", "hello").put("uid", s.uid).put("title", session.title))
+        sendTo(listOf(endpointId), Protocol.hello(s.uid, session.title, me()))
         val places = app.dao.placesWithDeleted(s.sessionId)
         places.chunked(Protocol.CHUNK).forEach { sendTo(listOf(endpointId), Protocol.places(s.uid, it, myName())) }
         val eans = places.mapNotNull { it.ean }.toSet()
         val products = app.dao.productsOnce().filter { it.ean in eans && it.status == LookupStatus.FOUND }
-        products.chunked(100).forEach { chunk ->
-            sendTo(listOf(endpointId), JSONObject().put("t", "products").put("uid", s.uid).put("items", JSONArray().apply {
+        products.chunked(PRODUCTS_PER_MESSAGE).forEach { chunk ->
+            sendTo(listOf(endpointId), JSONObject().put("t", Protocol.PRODUCTS).put("uid", s.uid).put("items", JSONArray().apply {
                 chunk.forEach { put(JSONObject().put("ean", it.ean).put("code", it.code).put("name", it.name).put("url", it.url)) }
             }))
         }
@@ -374,18 +421,36 @@ object Sync {
         send(places)
     }
 
-    /** Host: splits the 1C check equally between itself and the connected phones. */
-    fun splitBetweenPhones() {
+    /**
+     * Splits the 1C check of the shared acceptance by [plan] (from any phone of the team): the
+     * places get their parts here and reach the others as usual, and every phone learns its own
+     * part; the host passes the plan on to the rest. Returns once this phone's part is saved.
+     */
+    suspend fun applySplit(plan: SplitPlan) {
         val s = _state.value
-        if (s.role != Role.HOST) return
-        app.scope.launch {
-            val parts = s.peers.size + 1
-            Repo.split(s.sessionId, parts)
-            Repo.setMyPart(s.sessionId, parts, 1)
-            s.peers.forEachIndexed { i, peer ->
-                sendTo(listOf(peer.id), JSONObject().put("t", "split").put("uid", s.uid).put("parts", parts).put("part", i + 2))
-            }
+        if (s.role == Role.NONE) return
+        Repo.split(s.sessionId, plan.parts)
+        saveMyPart(s.sessionId, plan.parts, s.me?.let { plan.partOf(it.id) } ?: 0)
+        sendSplit(plan, except = null)
+    }
+
+    private suspend fun saveMyPart(sessionId: Long, parts: Int, part: Int) {
+        if (parts > 1) Repo.setMyPart(sessionId, parts, part) else Repo.setMyPart(sessionId, 0, 0)
+    }
+
+    /** The plan to every linked phone but [except], each with its own part for older phones. */
+    private fun sendSplit(plan: SplitPlan, except: String?) {
+        val s = _state.value
+        s.peers.filter { it.id != except }.forEach { peer ->
+            sendTo(listOf(peer.id), Protocol.split(s.uid, plan, recipientPart = plan.partOf(peer.asMember().id)))
         }
+    }
+
+    /** Host: tells every guest who is in the team, after anyone joined, left or introduced itself. */
+    private fun broadcastRoster() {
+        val s = _state.value
+        if (s.role != Role.HOST || s.peers.isEmpty()) return
+        sendTo(s.peers.map { it.id }, Protocol.roster(s.uid, s.team))
     }
 
     private fun send(places: List<Place>, except: String? = null) {

@@ -15,8 +15,8 @@ android {
         applicationId = "ru.dnsflow.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 14
-        versionName = "2.3"
+        versionCode = 15
+        versionName = "2.4"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Phones only: x86 builds of the native OCR/ML libraries doubled the APK size.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
@@ -81,6 +81,8 @@ dependencies {
 
 
     testImplementation("junit:junit:4.13.2")
+    // Real org.json for unit tests of the sync messages (android.jar only has stubs).
+    testImplementation("org.json:json:20240303")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
 }

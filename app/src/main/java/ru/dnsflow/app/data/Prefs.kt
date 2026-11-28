@@ -54,8 +54,24 @@ class Prefs(context: Context) {
         get() = sp.getStringSet(KEY_DISMISSED_HINTS, null).orEmpty().toSet()
         set(v) = sp.edit { putStringSet(KEY_DISMISSED_HINTS, v) }
 
+    /**
+     * Shared acceptance may use Wi-Fi besides Bluetooth: faster for long lists, but Google Play
+     * services then turn the phone's Wi-Fi on, and the phone joins its saved network by itself.
+     */
+    var syncUseWifi: Boolean
+        get() = sp.getBoolean(KEY_SYNC_USE_WIFI, false)
+        set(v) = sp.edit { putBoolean(KEY_SYNC_USE_WIFI, v) }
+
+    /** Stable id of this phone in a shared acceptance: names can repeat, ids do not. */
+    val deviceId: String
+        get() = sp.getString(KEY_DEVICE_ID, null) ?: java.util.UUID.randomUUID().toString().also { id ->
+            sp.edit { putString(KEY_DEVICE_ID, id) }
+        }
+
     private companion object {
         const val KEY_SHOW_HINTS = "showHints"
         const val KEY_DISMISSED_HINTS = "dismissedHints"
+        const val KEY_SYNC_USE_WIFI = "syncUseWifi"
+        const val KEY_DEVICE_ID = "deviceId"
     }
 }

@@ -10,8 +10,49 @@ object Protocol {
     const val CHUNK = 40
 
     fun places(uid: String, places: List<Place>, localName: String): JSONObject = JSONObject()
-        .put("t", "places").put("uid", uid)
+        .put("t", PLACES).put("uid", uid)
         .put("places", JSONArray().apply { places.forEach { put(placeToJson(it, localName)) } })
+
+    // Message types ("t").
+    const val HELLO = "hello"
+    const val PLACES = "places"
+    const val PRODUCTS = "products"
+    const val SPLIT = "split"
+    const val ROSTER = "roster"
+
+    /** First message on a new link: the acceptance title and who this phone is. */
+    fun hello(uid: String, title: String, me: Member): JSONObject = JSONObject()
+        .put("t", HELLO).put("uid", uid).put("title", title).put("dev", me.id).put("name", me.name)
+
+    /** The sender of a hello; null from phones before 2.4, which do not send their id. */
+    fun readHelloMember(msg: JSONObject): Member? =
+        msg.str("dev")?.let { Member(it, msg.optString("name")) }
+
+    /** Host → everyone: all phones of the shared acceptance, the host first. */
+    fun roster(uid: String, team: List<Member>): JSONObject = JSONObject()
+        .put("t", ROSTER).put("uid", uid)
+        .put("members", JSONArray().apply { team.forEach { put(JSONObject().put("dev", it.id).put("name", it.name)) } })
+
+    fun readRoster(msg: JSONObject): List<Member> {
+        val arr = msg.optJSONArray("members") ?: return emptyList()
+        return (0 until arr.length()).map { arr.getJSONObject(it) }.map { Member(it.getString("dev"), it.optString("name")) }
+    }
+
+    /**
+     * The 1C check split. [recipientPart] is the part of the phone the message goes to: phones
+     * before 2.4 read only "parts" and "part"; newer ones take their part from the assignment.
+     */
+    fun split(uid: String, plan: SplitPlan, recipientPart: Int): JSONObject = JSONObject()
+        .put("t", SPLIT).put("uid", uid).put("parts", plan.parts).put("part", recipientPart)
+        .put("assign", JSONObject().apply { plan.assignment.forEach { (id, part) -> put(id, part) } })
+
+    /** The plan in a split message; null for a malformed one. Old phones send no assignment. */
+    fun readSplit(msg: JSONObject): SplitPlan? {
+        val parts = msg.optInt("parts").coerceAtLeast(1).takeIf { it <= SplitPlan.MAX_PARTS } ?: return null
+        val assign = msg.optJSONObject("assign")
+        val map = assign?.keys()?.asSequence()?.associateWith { assign.optInt(it) }.orEmpty()
+        return SplitPlan(parts, map)
+    }
 
     fun readPlaces(msg: JSONObject): List<Place> {
         val arr = msg.getJSONArray("places")

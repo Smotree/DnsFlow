@@ -25,7 +25,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -51,9 +50,6 @@ import ru.dnsflow.app.App
 import ru.dnsflow.app.data.Place
 import ru.dnsflow.app.data.Repo
 import ru.dnsflow.app.export.Export
-import androidx.compose.ui.text.style.TextAlign
-import ru.dnsflow.app.data.Session
-import ru.dnsflow.app.sync.Sync
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 
@@ -179,7 +175,9 @@ fun SessionScreen(
         )
     }
 
-    if (showShare) ShareDialog(sessionId, onDismiss = { showShare = false }, onJoinOther = { openJoin(sessionId) })
+    if (showShare) {
+        ShareDialog(sessionId, onDismiss = { showShare = false }, onJoinOther = { openJoin(sessionId) }, onSplit = { showSplit = true })
+    }
     if (showSplit) session?.let { SplitDialog(it, places.size) { showSplit = false } }
 
     if (confirmDelete) {
@@ -218,78 +216,6 @@ fun SessionScreen(
             dismissButton = { TextButton(onClick = { rename = null }) { Text("Отмена") } },
         )
     }
-}
-
-/**
- * Splits the 1C check into equal parts. Every phone with the same list picks its own part;
- * when the phones are connected the split is also sent to the others.
- */
-@Composable
-fun SplitDialog(session: Session, total: Int, onDismiss: () -> Unit) {
-    val sync by Sync.state.collectAsState()
-    val hosting = sync.role == Sync.Role.HOST && sync.sessionId == session.id && sync.peers.isNotEmpty()
-    var parts by remember { mutableStateOf(session.splitParts.takeIf { it > 1 } ?: maxOf(2, sync.peers.size + 1)) }
-    var mine by remember { mutableStateOf(session.myPart.takeIf { it in 1..parts } ?: 1) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Разделить коды для 1С") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (hosting) {
-                    Button(onClick = { Sync.splitBetweenPhones(); onDismiss() }, modifier = Modifier.fillMaxWidth()) {
-                        Text("Поровну между подключёнными (${sync.peers.size + 1})")
-                    }
-                    Text("или вручную:", fontSize = 13.sp, color = Color.Gray)
-                }
-                Text("На сколько телефонов:")
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    (2..5).forEach { n ->
-                        ChoiceButton(n == parts, Modifier.weight(1f), { parts = n; if (mine > n) mine = 1 }) { Text("$n") }
-                    }
-                }
-                Text("Моя часть:")
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    (1..parts).forEach { k ->
-                        // Same rule as Repo.split: place i goes to part i * parts / total + 1.
-                        val from = ((k - 1) * total + parts - 1) / parts + 1
-                        val to = (k * total + parts - 1) / parts
-                        ChoiceButton(k == mine, Modifier.weight(1f), { mine = k }) {
-                            Text("$k\n$from–$to", fontSize = 12.sp, textAlign = TextAlign.Center)
-                        }
-                    }
-                }
-                Text(
-                    "Всего $total мест, примерно по ${(total + parts - 1) / parts} на телефон. Делите, когда все места уже отсканированы: " +
-                        "на каждом телефоне выберите одинаковое число частей и свою часть.",
-                    fontSize = 12.sp, color = Color.Gray,
-                )
-                if (session.splitParts > 1) {
-                    TextButton(onClick = {
-                        App.instance.scope.launch { Repo.split(session.id, 1); Repo.setMyPart(session.id, 0, 0) }
-                        onDismiss()
-                    }) { Text("Отменить деление", color = ProblemRed) }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                App.instance.scope.launch { Repo.split(session.id, parts); Repo.setMyPart(session.id, parts, mine) }
-                onDismiss()
-            }) { Text("Разделить") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
-    )
-}
-
-@Composable
-private fun ChoiceButton(selected: Boolean, modifier: Modifier, onClick: () -> Unit, content: @Composable () -> Unit) {
-    OutlinedButton(
-        onClick = onClick,
-        colors = if (selected) ButtonDefaults.outlinedButtonColors(containerColor = Orange, contentColor = Color.White)
-        else ButtonDefaults.outlinedButtonColors(),
-        contentPadding = PaddingValues(0.dp),
-        modifier = modifier,
-    ) { content() }
 }
 
 @Composable

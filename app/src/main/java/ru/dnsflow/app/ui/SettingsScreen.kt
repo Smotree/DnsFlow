@@ -78,6 +78,16 @@ fun SettingsScreen(onBack: () -> Unit) {
             )
 
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            SectionTitle("Совместная приёмка")
+            Toggle(
+                "Быстрая связь через Wi‑Fi",
+                "Выключено — телефоны связываются только по Bluetooth, Wi‑Fi не трогается. " +
+                    "Включено — быстрее для очень длинных списков, но сервисы Google сами включают Wi‑Fi, и телефон подключается к сохранённой сети. " +
+                    "Действует со следующего подключения.",
+                prefs.syncUseWifi,
+            ) { prefs.syncUseWifi = it }
+
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
             SectionTitle("Показ кодов для 1С")
             Toggle("Максимальная яркость", "Сканер 1С лучше читает яркий экран", prefs.reviewBrightness) { prefs.reviewBrightness = it }
             Toggle("Показывать штрихкод EAN под QR места", "Чтобы отсканировать и его в 1С", prefs.reviewShowEan) { prefs.reviewShowEan = it }

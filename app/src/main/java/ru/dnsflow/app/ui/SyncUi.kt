@@ -54,7 +54,7 @@ fun rememberSyncPermissions(): (() -> Unit) -> Unit {
         AlertDialog(
             onDismissRequest = { denied = false },
             title = { Text("Нужны разрешения") },
-            text = { Text("Для связи телефонов напрямую нужны «Устройства поблизости» (Bluetooth / Wi‑Fi). Разрешите их и включите Bluetooth.") },
+            text = { Text("Для связи телефонов напрямую нужны «Устройства поблизости» и «Местоположение». Разрешите их и включите Bluetooth.") },
             confirmButton = { TextButton(onClick = { denied = false }) { Text("OK") } },
         )
     }
@@ -76,14 +76,16 @@ fun SyncBanner(sessionId: Long, onClick: () -> Unit) {
     val context = LocalContext.current
     val withPermissions = rememberSyncPermissions()
     if (s.role == Sync.Role.NONE || s.sessionId != sessionId) return
-    // With an error, a tap fixes what is missing (permissions, location switch) and retries.
+    // With an error, a tap fixes what is missing (permissions, location or Bluetooth switch) and retries.
     val fix: () -> Unit = {
         withPermissions {
-            if (!Sync.locationOn()) {
-                context.startActivity(
-                    android.content.Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS)
-                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                )
+            val settings = when {
+                !Sync.bluetoothReady() -> android.provider.Settings.ACTION_BLUETOOTH_SETTINGS
+                !Sync.locationOn() -> android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS
+                else -> null
+            }
+            settings?.let {
+                context.startActivity(android.content.Intent(it).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
             }
             Sync.retry()
         }
@@ -91,9 +93,8 @@ fun SyncBanner(sessionId: Long, onClick: () -> Unit) {
     val text = when {
         s.error != null -> "Связь: ${s.error}"
         s.role == Sync.Role.HOST && s.peers.isEmpty() -> "Совместная приёмка: ждём подключения — нажмите, чтобы показать QR"
-        s.role == Sync.Role.HOST -> "Совместно с: ${s.peers.joinToString { it.name }}"
         s.peers.isEmpty() -> "Ищем телефон «${s.hostName}»… держите телефоны рядом"
-        else -> "Подключено к «${s.hostName}» · список общий"
+        else -> "В приёмке ${teamCount(s.team.size)}: ${s.team.joinToString { it.name }} · список общий"
     }
     val color = when {
         s.error != null -> ProblemRed
@@ -113,14 +114,16 @@ fun SyncBanner(sessionId: Long, onClick: () -> Unit) {
     }
 }
 
-/** Host side: invite QR for the other phones, who is connected, split and stop. */
+/**
+ * Host side: invite QR for the other phones, who is in the team, split and stop.
+ * [onSplit] opens the split of the 1C check between the team (null where it is offered elsewhere).
+ */
 @Composable
-fun ShareDialog(sessionId: Long, onDismiss: () -> Unit, onJoinOther: (() -> Unit)? = null) {
+fun ShareDialog(sessionId: Long, onDismiss: () -> Unit, onJoinOther: (() -> Unit)? = null, onSplit: (() -> Unit)? = null) {
     val s by Sync.state.collectAsState()
     val hosting = s.role == Sync.Role.HOST && s.sessionId == sessionId
     val guest = s.role == Sync.Role.GUEST && s.sessionId == sessionId
     LaunchedEffect(Unit) { if (!guest) Sync.host(sessionId) }
-    var splitDone by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (guest) "Совместная приёмка" else "Сканировать вместе") },
@@ -132,15 +135,21 @@ fun ShareDialog(sessionId: Long, onDismiss: () -> Unit, onJoinOther: (() -> Unit
                 }
                 if (guest) Text("Вы подключаетесь к телефону «${s.hostName}». Сканы сразу видны у всех.", fontSize = 13.sp)
                 Text(
-                    if (s.peers.isEmpty()) "Подключённых телефонов нет" else "Подключены: ${s.peers.joinToString { it.name }}",
+                    if (s.peers.isEmpty()) "Подключённых телефонов нет"
+                    else "В приёмке ${teamCount(s.team.size)}: ${s.team.joinToString { it.name }}",
                     fontWeight = FontWeight.Bold,
                 )
                 s.error?.let { Text(it, color = ProblemRed, fontSize = 12.sp) }
-                if (hosting && s.peers.isNotEmpty()) {
-                    Button(onClick = { Sync.splitBetweenPhones(); splitDone = true }, modifier = Modifier.fillMaxWidth()) {
-                        Text("Разделить коды для 1С поровну на ${s.peers.size + 1}")
+                if (s.peers.isNotEmpty()) {
+                    Text(
+                        "Когда закончите сканировать, нажмите «Готово» — приложение предложит разделить коды для 1С на всех.",
+                        fontSize = 12.sp, color = Color.Gray,
+                    )
+                    onSplit?.let { split ->
+                        Button(onClick = { onDismiss(); split() }, modifier = Modifier.fillMaxWidth()) {
+                            Text("Разделить коды для 1С на ${teamCount(s.team.size)}…")
+                        }
                     }
-                    if (splitDone) Text("Готово: каждый телефон показывает свою часть кодов.", color = OkGreen, fontSize = 13.sp)
                 }
                 if (onJoinOther != null && !guest) {
                     TextButton(onClick = { Sync.stop(); onDismiss(); onJoinOther() }) {
@@ -180,7 +189,7 @@ fun JoinScreen(fromSessionId: Long?, onBack: () -> Unit, joined: (Long) -> Unit)
         }
         Text(message, color = Color.White, fontSize = 16.sp, modifier = Modifier.padding(16.dp))
         Text(
-            "Телефоны соединяются напрямую по Bluetooth / Wi‑Fi, интернет не нужен. Держите их рядом, Bluetooth должен быть включён.",
+            "Телефоны соединяются напрямую по Bluetooth, интернет и Wi‑Fi не нужны. Держите их рядом, Bluetooth должен быть включён.",
             color = Color.LightGray, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp),
         )
     }
