@@ -19,6 +19,39 @@ object Protocol {
     const val PRODUCTS = "products"
     const val SPLIT = "split"
     const val ROSTER = "roster"
+    const val PHOTOS = "photos"
+    const val PHOTO = "photo"
+
+    /**
+     * Which photos this phone has ([have]: photo file name → cargo-place code) and which it
+     * deleted ([gone], never to be sent back). [reply] answers a list and gets no answer itself.
+     */
+    fun photos(uid: String, have: Map<String, String>, gone: Set<String>, reply: Boolean): JSONObject = JSONObject()
+        .put("t", PHOTOS).put("uid", uid).put("reply", reply)
+        .put("have", JSONArray().apply { have.forEach { (name, raw) -> put(JSONObject().put("name", name).put("raw", raw)) } })
+        .put("gone", JSONArray().apply { gone.forEach { put(it) } })
+
+    data class PhotoList(val have: Map<String, String>, val gone: Set<String>, val reply: Boolean) {
+        /** Names the other phone knows about, kept or deleted: nothing of these is sent to it. */
+        val known: Set<String> get() = have.keys + gone
+    }
+
+    fun readPhotos(msg: JSONObject): PhotoList {
+        val have = msg.optJSONArray("have") ?: JSONArray()
+        val gone = msg.optJSONArray("gone") ?: JSONArray()
+        return PhotoList(
+            have = (0 until have.length()).map { have.getJSONObject(it) }.associate { it.getString("name") to it.getString("raw") },
+            gone = (0 until gone.length()).map { gone.getString(it) }.toSet(),
+            reply = msg.optBoolean("reply"),
+        )
+    }
+
+    /** Photos of [mine] (name → place code) the other phone has neither kept nor deleted. */
+    fun photosToSend(mine: Map<String, String>, theirs: PhotoList): Map<String, String> = mine.filterKeys { it !in theirs.known }
+
+    /** Announces the file payload [payloadId]: photo [name] of cargo place [raw]. */
+    fun photo(uid: String, raw: String, name: String, payloadId: Long): JSONObject = JSONObject()
+        .put("t", PHOTO).put("uid", uid).put("raw", raw).put("name", name).put("pid", payloadId)
 
     /** First message on a new link: the acceptance title and who this phone is. */
     fun hello(uid: String, title: String, me: Member, version: Int): JSONObject = JSONObject()

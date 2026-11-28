@@ -29,6 +29,11 @@ class Prefs(context: Context) {
         get() = sp.getString("deviceName", null)?.takeIf { it.isNotBlank() } ?: android.os.Build.MODEL
         set(v) = sp.edit { putString("deviceName", v.trim()) }
 
+    /** Photos deleted on this phone: never taken back from the colleague's copy. */
+    var deletedPhotos: Set<String>
+        get() = sp.getStringSet("deletedPhotos", emptySet())!!.toSet()
+        set(v) = sp.edit { putStringSet("deletedPhotos", v) }
+
     /** The worker typed a name; otherwise the phone model ("M2101K7BNY") stands in for it. */
     val hasOwnName: Boolean get() = !sp.getString("deviceName", null).isNullOrBlank()
 

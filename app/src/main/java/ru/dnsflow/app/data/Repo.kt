@@ -104,12 +104,24 @@ object Repo {
     suspend fun addPhoto(placeId: Long, name: String) {
         val p = dao.place(placeId) ?: return
         dao.updatePlace(p.copy(photos = (p.photos.lines().filter { it.isNotBlank() } + name).joinToString("\n")))
+        Sync.photoAdded(p.sessionId)
+    }
+
+    /** A photo received from another phone for the place [raw]; false when that place is not here. */
+    suspend fun attachReceivedPhoto(sessionId: Long, raw: String, name: String): Boolean {
+        val p = dao.findPlace(sessionId, raw) ?: return false
+        val names = p.photos.lines().filter { it.isNotBlank() }
+        if (name !in names) dao.updatePlace(p.copy(photos = (names + name).joinToString("\n")))
+        return true
     }
 
     suspend fun removePhoto(placeId: Long, name: String) {
         val p = dao.place(placeId) ?: return
         dao.updatePlace(p.copy(photos = p.photos.lines().filter { it.isNotBlank() && it != name }.joinToString("\n")))
         java.io.File(java.io.File(app.filesDir, "photos"), name).delete()
+        // Local only: the colleague keeps a copy already sent; one still on its way is called off.
+        app.prefs.deletedPhotos = app.prefs.deletedPhotos + name
+        Sync.photoDeleted(name)
     }
 
     suspend fun deletePlace(placeId: Long) {

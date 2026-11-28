@@ -73,7 +73,10 @@ import ru.dnsflow.app.data.Repo
 import java.io.File
 import java.util.UUID
 
-/** Optional photos of a problem place (crushed box, opened pack). Stored on this phone only. */
+/**
+ * Optional photos of a problem place (crushed box, opened pack). In a shared acceptance they also
+ * go to the colleague's phone in the background (see sync/PhotoSync); deleting one is local.
+ */
 object Photos {
     fun dir(context: Context) = File(context.filesDir, "photos").apply { mkdirs() }
     fun file(context: Context, name: String) = File(dir(context), name)

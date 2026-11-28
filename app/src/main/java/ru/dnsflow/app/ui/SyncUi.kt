@@ -99,6 +99,7 @@ fun SyncBanner(sessionId: Long, onClick: () -> Unit) {
     val context = LocalContext.current
     val withPermissions = rememberSyncPermissions()
     if (s.role == Sync.Role.NONE || s.sessionId != sessionId) return
+    val photosLeft by Sync.photosPending.collectAsState()
     // With an error, a tap fixes what is missing (permissions, location or Bluetooth switch) and retries.
     val fix: () -> Unit = {
         withPermissions {
@@ -119,7 +120,8 @@ fun SyncBanner(sessionId: Long, onClick: () -> Unit) {
             "Обновите приложение на телефоне «${s.outdated.joinToString("», «")}»: в старой версии могут теряться части ГМ и включаться Wi-Fi"
         s.role == Sync.Role.HOST && s.peers.isEmpty() -> "Совместная приёмка: ждём подключения — нажмите, чтобы показать QR"
         s.peers.isEmpty() -> "Ищем телефон «${s.hostName}»… держите телефоны рядом"
-        else -> "В приёмке ${teamCount(s.team.size)}: ${s.team.joinToString { it.name }} · список общий"
+        else -> "В приёмке ${teamCount(s.team.size)}: ${s.team.joinToString { it.name }} · список общий" +
+            (if (photosLeft > 0) " · отправляется фото: $photosLeft" else "")
     }
     val color = when {
         s.error != null -> ProblemRed

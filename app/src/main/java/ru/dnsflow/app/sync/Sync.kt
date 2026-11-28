@@ -108,6 +108,30 @@ object Sync {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val client: ConnectionsClient by lazy { Nearby.getConnectionsClient(app) }
     private val names = mutableMapOf<String, String>()
+    /** When the last data message went out; photos wait for a quiet link. */
+    @Volatile private var lastSentAt = 0L
+    private val photos by lazy {
+        PhotoSync(
+            client, scope,
+            current = { _state.value.takeIf { it.role != Role.NONE }?.let { it.sessionId to it.uid } },
+            lastMessageAt = { lastSentAt },
+            sendTo = ::sendTo,
+            peers = { _state.value.peers.map { it.id } },
+        )
+    }
+
+    /** Photos of the shared acceptance still to send from this phone. */
+    val photosPending: kotlinx.coroutines.flow.StateFlow<Int> get() = photos.pending
+
+    /** A photo was added on this phone: offer it to the linked phones. */
+    fun photoAdded(sessionId: Long) {
+        val s = _state.value
+        if (s.role == Role.NONE || s.sessionId != sessionId) return
+        photos.announce(s.peers.map { it.id })
+    }
+
+    /** A photo was deleted on this phone: a transfer of it that has not finished is called off. */
+    fun photoDeleted(name: String) = photos.deleted(name)
     private var watchdog: Job? = null
 
     /** Read on every start, so a change in the settings applies from the next connection. */
@@ -281,6 +305,7 @@ object Sync {
             client.stopAllEndpoints()
         }
         names.clear()
+        photos.reset()
         _state.value = State()
     }
 
@@ -313,11 +338,15 @@ object Sync {
             }
             if (_state.value.role == Role.GUEST) client.stopDiscovery()
             broadcastRoster()
-            scope.launch { sendFullState(endpointId) }
+            scope.launch {
+                sendFullState(endpointId)
+                photos.announce(listOf(endpointId))
+            }
         }
 
         override fun onDisconnected(endpointId: String) {
             names.remove(endpointId)
+            photos.dropPeer(endpointId)
             _state.update { it.copy(peers = it.peers.filter { p -> p.id != endpointId }) }
             broadcastRoster()
             if (_state.value.role == Role.GUEST) retryDiscovery()
@@ -333,6 +362,10 @@ object Sync {
 
     private val payloads = object : PayloadCallback() {
         override fun onPayloadReceived(endpointId: String, payload: Payload) {
+            if (payload.type == Payload.Type.FILE) {
+                photos.onFile(payload)
+                return
+            }
             val bytes = payload.asBytes() ?: return
             scope.launch {
                 runCatching { handle(endpointId, JSONObject(String(bytes, Charsets.UTF_8))) }
@@ -340,7 +373,7 @@ object Sync {
             }
         }
 
-        override fun onPayloadTransferUpdate(endpointId: String, update: PayloadTransferUpdate) {}
+        override fun onPayloadTransferUpdate(endpointId: String, update: PayloadTransferUpdate) = photos.onUpdate(endpointId, update)
     }
 
     private suspend fun handle(from: String, msg: JSONObject) {
@@ -361,6 +394,8 @@ object Sync {
                     if (title.isNotBlank() && local.title != title) app.dao.updateSession(local.copy(title = title))
                 }
             }
+            Protocol.PHOTOS -> photos.onList(from, msg)
+            Protocol.PHOTO -> photos.onAnnounce(msg)
             Protocol.ROSTER -> if (s.role == Role.GUEST) _state.update { it.copy(roster = Protocol.readRoster(msg)) }
             Protocol.PLACES -> {
                 val res = Repo.applyRemote(s.sessionId, Protocol.readPlaces(msg), renumber = false)
@@ -468,6 +503,7 @@ object Sync {
 
     private fun sendTo(endpoints: List<String>, msg: JSONObject) {
         if (endpoints.isEmpty()) return
+        lastSentAt = System.currentTimeMillis()
         client.sendPayload(endpoints, Payload.fromBytes(msg.toString().toByteArray(Charsets.UTF_8)))
             .addOnFailureListener { Log.w(TAG, "send failed", it) }
     }

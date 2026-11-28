@@ -41,4 +41,23 @@ class ProtocolTest {
         assertEquals(SplitPlan(2, emptyMap()), plan)
         assertNull(Protocol.readSplit(JSONObject().put("parts", SplitPlan.MAX_PARTS + 1)))
     }
+
+    @Test fun photosGoOnlyWhereTheyAreMissing() {
+        val mine = mapOf("a.jpg" to "mst1", "b.jpg" to "mst2", "c.jpg" to "mst2")
+        // The colleague has a.jpg and deleted b.jpg: only c.jpg goes, b.jpg is never sent back.
+        val msg = JSONObject(Protocol.photos("uid", mapOf("a.jpg" to "mst1"), setOf("b.jpg"), reply = false).toString())
+        val theirs = Protocol.readPhotos(msg)
+        assertEquals(mapOf("c.jpg" to "mst2"), Protocol.photosToSend(mine, theirs))
+        assertEquals(false, theirs.reply)
+        // A list from a phone that has nothing yet asks for everything.
+        val empty = Protocol.readPhotos(JSONObject(Protocol.photos("uid", emptyMap(), emptySet(), reply = true).toString()))
+        assertEquals(mine, Protocol.photosToSend(mine, empty))
+    }
+
+    @Test fun photoAnnouncementNamesItsFile() {
+        val msg = JSONObject(Protocol.photo("uid", "mst1", "a.jpg", 42L).toString())
+        assertEquals(Protocol.PHOTO, msg.getString("t"))
+        assertEquals(42L, msg.getLong("pid"))
+        assertEquals("a.jpg", msg.getString("name"))
+    }
 }
