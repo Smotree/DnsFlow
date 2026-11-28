@@ -102,6 +102,8 @@ fun ReceiveScreen(
     var repeatOf by remember { mutableStateOf<Place?>(null) }
     // The EAN being waited for belongs to a separate piece, not to the box.
     var pieceEan by rememberSaveable { mutableStateOf(false) }
+    // The camera sees a QR that does not decode: a damaged label, recovered from its big number.
+    var unreadable by remember { mutableStateOf(false) }
     val withPermissions = rememberSyncPermissions()
     val undo = rememberUndoBar()
     // Search over the list; while it is open the camera rests and Back closes the search.
@@ -136,6 +138,7 @@ fun ReceiveScreen(
         val wasPiece = pieceEan
         repeatOf = null
         pieceEan = false
+        unreadable = false
         scope.launch {
             when (val r = Repo.addPlace(sessionId, raw, format)) {
                 is Repo.AddResult.Added -> {
@@ -252,6 +255,11 @@ fun ReceiveScreen(
                 pick = { codes ->
                     codes.firstOrNull { Sync.isInvite(it.first) } ?: Codes.pick(codes, waitingForEan = awaitingEanFor != null)
                 },
+                // Only while waiting for a cargo place: product boxes carry other QRs of their own.
+                onUnreadableQr = if (awaitingEanFor == null && repeatOf == null) ({
+                    unreadable = true
+                    error("QR этикетки не читается — похоже, он повреждён. Нажмите красную кнопку ниже: место восстановится по крупному номеру")
+                }) else null,
                 onCode = { raw, format -> handleCode(raw, format) },
             )
             // Camera controls on the picture, far apart: the mode on the left, the light on the right.
@@ -329,6 +337,12 @@ fun ReceiveScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF455A64)),
                     ) { Text("Фото") }
                 }
+            } else if (repeatOf == null && unreadable) {
+                Button(
+                    onClick = { unreadable = false; openDamaged() },
+                    colors = ButtonDefaults.buttonColors(containerColor = ProblemRed),
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                ) { Text("Этикетка повреждена — восстановить по номеру", fontSize = 15.sp) }
             } else if (repeatOf == null) {
                 OutlinedButton(onClick = openDamaged, modifier = Modifier.fillMaxWidth()) {
                     Text("QR не читается — этикетка повреждена", color = Color.White)
