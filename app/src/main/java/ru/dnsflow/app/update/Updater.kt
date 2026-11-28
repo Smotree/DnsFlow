@@ -47,6 +47,8 @@ object Updater {
 
     /** Checks once per app start unless [force]. Errors (no internet) stay quiet on the automatic check. */
     suspend fun check(context: Context, force: Boolean = false) {
+        // The test build ("Приёмка (тест)") is a separate app: a release would install as the working one.
+        if (ru.dnsflow.app.BuildConfig.DEBUG) return
         if (checkedThisRun && !force) return
         if (_state.value is State.Downloading) return
         checkedThisRun = true

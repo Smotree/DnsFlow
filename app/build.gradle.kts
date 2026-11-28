@@ -43,7 +43,16 @@ android {
     }
 
     buildTypes {
+        // Test build: installs next to the working app (own id, own data) as "Приёмка (тест)",
+        // never offers updates and never files crash reports. Instrumented tests run on it.
+        debug {
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-тест"
+            resValue("string", "app_name", "Приёмка (тест)")
+            buildConfigField("String", "ISSUES_TOKEN", "\"\"")
+        }
         release {
+            resValue("string", "app_name", "Приёмка")
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")

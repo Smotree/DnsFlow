@@ -55,6 +55,12 @@ class SyncSimulationTest {
             dao.updatePlace(tick().let { t -> Merge.Group.entries.fold(block(p)) { q, g -> q.stamp(g, t) } })
         }
 
+        /** An edit of one group of fields, as Repo does it (only that group's time moves). */
+        fun editGroup(raw: String, group: Merge.Group, block: (Place) -> Place) = runBlocking {
+            val p = dao.findPlace(sid, raw)!!
+            dao.updatePlace(block(p).stamp(group, tick()))
+        }
+
         fun verify(raw: String) = runBlocking {
             val p = dao.findPlace(sid, raw)!!
             dao.updatePlace(p.copy(verified = true))
@@ -101,7 +107,7 @@ class SyncSimulationTest {
         from.encode(listOf(from.get(raw))).map { to.receive(it) }.last().also { to.settle() }
 
     private fun assertSame(a: Phone, b: Phone) {
-        val key = { p: Place -> listOf(p.raw, p.position, p.ean, p.problem, p.problemResolved, p.deleted, p.verified, p.scannedAt, p.part) }
+        val key = { p: Place -> listOf(p.raw, p.position, p.ean, p.problem, p.problemNote, p.problemResolved, p.deleted, p.verified, p.scannedAt, p.part, p.pieces, p.extraEans) }
         assertEquals(a.all().map(key).sortedBy { it.toString() }, b.all().map(key).sortedBy { it.toString() })
     }
 
@@ -227,6 +233,71 @@ class SyncSimulationTest {
         connect(host, g1)
         for (p in listOf(host, g1, g2)) assertEquals(p.name, setOf("p1", "p2", "p3", "p4"), p.visible().map { it.raw }.toSet())
         assertSame(host, g2)
+    }
+
+    @Test fun piecesAddedWhileApart_surviveASplitOnTheOtherPhone() {
+        // The 2.2 bug: B split the 1C check with a stale copy and wiped A's separate pieces.
+        val a = Phone("A"); val b = Phone("B")
+        a.scan("mst-1"); a.scan("mst-2")
+        connect(a, b)
+        a.editGroup("mst-1", Merge.Group.PIECES) { it.copy(pieces = 3, extraEans = "4600000000017\n4600000000017") }
+        b.editGroup("mst-1", Merge.Group.PART) { it.copy(part = 1) }
+        b.editGroup("mst-2", Merge.Group.PART) { it.copy(part = 2) }
+        connect(a, b)
+        for (p in listOf(a, b)) {
+            assertEquals(3, p.get("mst-1").pieces)
+            assertEquals("4600000000017\n4600000000017", p.get("mst-1").extraEans)
+            assertEquals(1, p.get("mst-1").part)
+            assertEquals(2, p.get("mst-2").part)
+        }
+        assertSame(a, b)
+    }
+
+    @Test fun eanFixedOnOnePhone_problemNotedOnTheOther_bothKept() {
+        val a = Phone("A"); val b = Phone("B")
+        a.scan("mst-1")
+        connect(a, b)
+        a.editGroup("mst-1", Merge.Group.EAN) { it.copy(ean = "4680553317372", eanFormat = "EAN_13") }
+        b.editGroup("mst-1", Merge.Group.PROBLEM) { it.copy(problem = true, problemNote = "Коробка вскрыта") }
+        connect(a, b)
+        for (p in listOf(a, b)) {
+            assertEquals("4680553317372", p.get("mst-1").ean)
+            assertEquals("Коробка вскрыта", p.get("mst-1").problemNote)
+            assertTrue(p.get("mst-1").problem)
+        }
+        assertSame(a, b)
+    }
+
+    @Test fun liveEditsOfDifferentFields_crossingOnTheRadio_bothKept() {
+        // Both phones edit the same place at the same moment; the messages cross.
+        val a = Phone("A"); val b = Phone("B")
+        a.scan("mst-1")
+        connect(a, b)
+        a.editGroup("mst-1", Merge.Group.PIECES) { it.copy(pieces = 2) }
+        b.editGroup("mst-1", Merge.Group.EAN) { it.copy(ean = "4610017730027", eanFormat = "EAN_13") }
+        val fromA = a.encode(listOf(a.get("mst-1")))
+        val fromB = b.encode(listOf(b.get("mst-1")))
+        fromA.forEach { b.receive(it) }
+        fromB.forEach { a.receive(it) }
+        for (p in listOf(a, b)) {
+            assertEquals(2, p.get("mst-1").pieces)
+            assertEquals("4610017730027", p.get("mst-1").ean)
+        }
+    }
+
+    @Test fun photosOfOnePhone_areListedForTheOther_deletedOnesNot() {
+        // Photos stay local fields: the lists decide what travels (sync/PhotoSync).
+        val a = Phone("A"); val b = Phone("B")
+        a.scan("mst-1"); a.scan("mst-2")
+        connect(a, b)
+        a.edit("mst-1") { it.copy(photos = "p1.jpg\np2.jpg") }
+        a.edit("mst-2") { it.copy(photos = "p3.jpg") }
+        val mine = a.all().flatMap { p -> p.photos.lines().filter { it.isNotBlank() }.map { it to p.raw } }.toMap()
+        val bHas = Protocol.readPhotos(JSONObject(Protocol.photos("u", mapOf("p1.jpg" to "mst-1"), setOf("p3.jpg"), reply = false).toString()))
+        assertEquals(mapOf("p2.jpg" to "mst-1"), Protocol.photosToSend(mine, bHas))
+        // Photos never ride along with the place itself.
+        connect(a, b)
+        assertEquals("", b.get("mst-1").photos)
     }
 
     @Test fun performance_1000Places() {
