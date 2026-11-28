@@ -83,6 +83,21 @@ fun SettingsScreen(onBack: () -> Unit) {
             Toggle("Показывать штрихкод EAN под QR места", "Чтобы отсканировать и его в 1С", prefs.reviewShowEan) { prefs.reviewShowEan = it }
 
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            SectionTitle("Подсказки")
+            val hints = app.hints
+            val hintsOn by hints.enabled.collectAsState()
+            Toggle("Показывать подсказки на экранах", "Короткие советы, что для чего; каждую можно закрыть «Понятно»", hintsOn) {
+                hints.setEnabled(it)
+            }
+            OutlinedButton(onClick = { hints.resetAll() }, modifier = Modifier.fillMaxWidth()) {
+                Text("Показать все подсказки заново")
+            }
+            Text(
+                "Значок ⓘ вверху экрана всегда объясняет его кнопки, даже когда подсказки выключены.",
+                fontSize = 12.sp, color = Color.Gray,
+            )
+
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
             SectionTitle("Поиск товара на сайте DNS")
             Toggle("Искать товар по EAN автоматически", "Название, код и фото подгружаются в фоне", prefs.autoLookup) {
                 prefs.autoLookup = it
@@ -146,7 +161,8 @@ fun SettingsScreen(onBack: () -> Unit) {
 
 @Composable
 private fun Toggle(title: String, subtitle: String?, initial: Boolean, onChange: (Boolean) -> Unit) {
-    var checked by remember { mutableStateOf(initial) }
+    // Keyed on [initial] so a change made elsewhere (e.g. «Показать все подсказки заново») shows up.
+    var checked by remember(initial) { mutableStateOf(initial) }
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(title, fontSize = 15.sp)

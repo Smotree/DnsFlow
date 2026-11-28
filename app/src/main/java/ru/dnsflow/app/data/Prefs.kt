@@ -43,4 +43,19 @@ class Prefs(context: Context) {
     var reviewShowEan: Boolean
         get() = sp.getBoolean("reviewShowEan", true)
         set(v) = sp.edit { putBoolean("reviewShowEan", v) }
+
+    /** Show one-time tips on the screens (each can still be closed on its own). */
+    var showHints: Boolean
+        get() = sp.getBoolean(KEY_SHOW_HINTS, true)
+        set(v) = sp.edit { putBoolean(KEY_SHOW_HINTS, v) }
+
+    /** Keys of the tips the user closed with "Понятно". */
+    var dismissedHints: Set<String>
+        get() = sp.getStringSet(KEY_DISMISSED_HINTS, null).orEmpty().toSet()
+        set(v) = sp.edit { putStringSet(KEY_DISMISSED_HINTS, v) }
+
+    private companion object {
+        const val KEY_SHOW_HINTS = "showHints"
+        const val KEY_DISMISSED_HINTS = "dismissedHints"
+    }
 }

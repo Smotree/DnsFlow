@@ -2,34 +2,32 @@ package ru.dnsflow.app.ui
 
 import androidx.compose.runtime.saveable.rememberSaveable
 import ru.dnsflow.app.data.Search
+import ru.dnsflow.app.data.SearchQuery
+import ru.dnsflow.app.ui.help.Hint
+import ru.dnsflow.app.ui.help.HintCard
+import ru.dnsflow.app.ui.help.ScreenHelp
 import androidx.compose.foundation.background
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -38,11 +36,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -52,63 +48,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import ru.dnsflow.app.App
-import ru.dnsflow.app.data.Codes
 import ru.dnsflow.app.data.Place
 import ru.dnsflow.app.data.Repo
 import ru.dnsflow.app.export.Export
 import androidx.compose.ui.text.style.TextAlign
 import ru.dnsflow.app.data.Session
 import ru.dnsflow.app.sync.Sync
-
-@Composable
-fun TopBar(title: String, subtitle: String? = null, onBack: () -> Unit, actions: @Composable () -> Unit = {}) {
-    Row(
-        Modifier.fillMaxWidth().background(Orange).statusBarsPadding().padding(4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = Color.White) }
-        Column(Modifier.weight(1f)) {
-            Text(title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp, maxLines = 1)
-            subtitle?.let { Text(it, color = Color.White, fontSize = 12.sp) }
-        }
-        actions()
-    }
-}
-
-@Composable
-fun HistoryScreen(onBack: () -> Unit, openSession: (Long) -> Unit) {
-    val sessions by remember { App.instance.dao.sessionSummaries() }.collectAsState(initial = null)
-    Column(Modifier.fillMaxSize().background(Color(0xFFF4F4F4))) {
-        TopBar("История приёмок", onBack = onBack)
-        val list = sessions
-        when {
-            list == null -> Centered { Text("Загрузка…") }
-            list.isEmpty() -> Centered { Text("Приёмок пока нет", color = Color.Gray) }
-            else -> LazyColumn(contentPadding = PaddingValues(8.dp)) {
-                items(list, key = { it.session.id }) { s ->
-                    Card(
-                        Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable { openSession(s.session.id) },
-                        colors = CardDefaults.cardColors(containerColor = Color.White),
-                    ) {
-                        Column(Modifier.padding(12.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(s.session.title, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                                if (s.session.finishedAt == null) Badge("в работе", Orange)
-                            }
-                            Text("Мест: ${s.placeCount}  ·  с EAN: ${s.eanCount}", fontSize = 13.sp, color = Color.DarkGray)
-                            if (s.problemCount > 0) Text("Проблемных: ${s.problemCount}", fontSize = 13.sp, color = ProblemRed)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 
 @Composable
 fun SessionScreen(
     sessionId: Long,
     onBack: () -> Unit,
+    initialQuery: String = "",
     openReview: (placeId: Long, part: Int) -> Unit,
     openReceive: () -> Unit,
     openJoin: (Long) -> Unit,
@@ -130,8 +83,8 @@ fun SessionScreen(
 
     var menu by remember { mutableStateOf(false) }
 
-    Column(Modifier.fillMaxSize().background(Color(0xFFF4F4F4))) {
-        TopBar(session?.title ?: "", onBack = onBack) {
+    Column(Modifier.fillMaxSize().background(Surfaces.Screen)) {
+        TopBar(session?.title ?: "", subtitle = session?.let { formatTime(it.createdAt) }, onBack = onBack, help = ScreenHelp.SESSION) {
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Ещё", tint = Color.White) }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -189,14 +142,25 @@ fun SessionScreen(
                 ActionTile("Excel", Modifier.weight(1f)) { scope.launch { Export.shareSession(context, sessionId) } }
             }
         }
-        var query by rememberSaveable { mutableStateOf("") }
-        val shown = remember(places, productMap, query) { places.filter { Search.matches(it, productMap[it.ean], query) } }
-        PlaceSearchField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 8.dp))
-        Text(
-            if (query.isBlank()) "Места (нажмите — QR и EAN, удерживайте — действия)"
-            else if (shown.isEmpty()) "Ничего не найдено" else "Найдено: ${shown.size}",
-            fontSize = 12.sp, color = Color.Gray, modifier = Modifier.padding(start = 12.dp),
-        )
+        var query by rememberSaveable { mutableStateOf(initialQuery) }
+        val shown = remember(places, productMap, query) {
+            val q = SearchQuery.of(query)
+            places.filter { Search.matches(it, productMap[it.ean], q) }
+        }
+        Column(Modifier.padding(horizontal = Dimens.ListPadding), verticalArrangement = Arrangement.spacedBy(Dimens.SmallGap)) {
+            HintCard(Hint.SESSION_PLACES)
+            if (places.isNotEmpty()) {
+                PlaceSearchField(query, { query = it }, Modifier.fillMaxWidth())
+                SearchCaption(
+                    query, shown.size, places.size,
+                    idleText = "Нажмите на место — QR и EAN, удерживайте — действия",
+                    modifier = Modifier.padding(start = Dimens.CaptionIndent),
+                )
+            }
+        }
+        if (places.isEmpty()) {
+            EmptyState("В приёмке пока нет мест", "Нажмите «Сканировать», чтобы добавить места.")
+        }
         LazyColumn(Modifier.weight(1f).navigationBarsPadding(), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
             items(shown, key = { it.id }, contentType = { "place" }) { p ->
                 PlaceCard(p, productMap[p.ean], onLongClick = { selected = p }) { openReview(p.id, 0) }
@@ -253,56 +217,6 @@ fun SessionScreen(
             },
             dismissButton = { TextButton(onClick = { rename = null }) { Text("Отмена") } },
         )
-    }
-}
-
-@Composable
-fun ProblemsScreen(onBack: () -> Unit, openReview: (Long, Long) -> Unit, reviewAll: () -> Unit) {
-    val app = App.instance
-    val scope = rememberCoroutineScope()
-    val rows by remember { app.dao.problems() }.collectAsState(initial = null)
-    val products by remember { app.dao.products() }.collectAsState(initial = emptyList())
-    val productMap = remember(products) { products.associateBy { it.ean } }
-    val open = rows.orEmpty().count { !it.place.problemResolved }
-
-    Column(Modifier.fillMaxSize().background(Color(0xFFF4F4F4))) {
-        TopBar("Проблемные места", subtitle = "Не решено: $open  ·  всего: ${rows.orEmpty().size}", onBack = onBack)
-        if (open > 0) {
-            Button(
-                onClick = reviewAll,
-                colors = ButtonDefaults.buttonColors(containerColor = ProblemRed),
-                modifier = Modifier.fillMaxWidth().padding(12.dp).height(52.dp),
-            ) { Text("Показать нерешённые коды по порядку") }
-        }
-        val list = rows
-        when {
-            list == null -> Centered { Text("Загрузка…") }
-            list.isEmpty() -> Centered { Text("Проблемных мест нет", color = Color.Gray) }
-            else -> LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(8.dp)) {
-                items(list, key = { it.place.id }) { row ->
-                    val p = row.place
-                    Card(
-                        Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable { openReview(p.sessionId, p.id) },
-                        colors = CardDefaults.cardColors(containerColor = if (p.problemResolved) Color.White else Color(0xFFFFEBEE)),
-                    ) {
-                        Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(
-                                checked = p.problemResolved,
-                                onCheckedChange = { scope.launch { Repo.setResolved(p.id, it) } },
-                            )
-                            Column(Modifier.weight(1f)) {
-                                Text(Codes.parsePlace(p.raw).number, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                                Text("${row.sessionTitle}, место №${p.position}", fontSize = 12.sp, color = Color.Gray)
-                                if (p.problemNote.isNotBlank()) Text(p.problemNote, color = ProblemRed, fontSize = 13.sp)
-                                Spacer(Modifier.height(2.dp))
-                                ProductLine(p.ean, productMap[p.ean])
-                            }
-                            Spacer(Modifier.width(4.dp))
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 

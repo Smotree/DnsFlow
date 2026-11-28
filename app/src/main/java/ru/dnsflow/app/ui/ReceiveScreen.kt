@@ -3,6 +3,9 @@ package ru.dnsflow.app.ui
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import ru.dnsflow.app.data.Search
+import ru.dnsflow.app.data.SearchQuery
+import ru.dnsflow.app.ui.help.HelpButton
+import ru.dnsflow.app.ui.help.ScreenHelp
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -185,7 +188,7 @@ fun ReceiveScreen(
             Modifier.fillMaxWidth().background(Orange).statusBarsPadding().padding(horizontal = 4.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = Color.White) }
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад", tint = Color.White) }
             Column(Modifier.weight(1f)) {
                 Text(session?.title ?: "", color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1)
                 Text(
@@ -193,6 +196,7 @@ fun ReceiveScreen(
                     color = Color.White, fontSize = 13.sp,
                 )
             }
+            HelpButton(ScreenHelp.RECEIVE)
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Ещё", tint = Color.White) }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -306,13 +310,14 @@ fun ReceiveScreen(
         var searching by rememberSaveable { mutableStateOf(false) }
         var query by rememberSaveable { mutableStateOf("") }
         val shown = remember(places, productMap, query) {
-            places.asReversed().filter { Search.matches(it, productMap[it.ean], query) }
+            val q = SearchQuery.of(query)
+            places.asReversed().filter { Search.matches(it, productMap[it.ean], q) }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 if (places.isEmpty()) "Пока пусто — наведите камеру на этикетку"
                 else if (query.isNotBlank()) (if (shown.isEmpty()) "Ничего не найдено" else "Найдено: ${shown.size} из ${places.size}")
-                else "Отсканировано: ${places.size}  (нажмите на место — действия)",
+                else "Отсканировано: ${places.size}  (нажмите на место — действия, лупа — поиск)",
                 fontSize = 13.sp, color = Color.Gray, modifier = Modifier.weight(1f).padding(start = 12.dp, top = 8.dp),
             )
             if (places.isNotEmpty()) {

@@ -41,6 +41,10 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import ru.dnsflow.app.App
 import ru.dnsflow.app.data.Repo
+import ru.dnsflow.app.ui.help.HelpButton
+import ru.dnsflow.app.ui.help.Hint
+import ru.dnsflow.app.ui.help.HintCard
+import ru.dnsflow.app.ui.help.ScreenHelp
 import ru.dnsflow.app.update.Updater
 
 @Composable
@@ -64,7 +68,11 @@ fun HomeScreen(
         Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("Приёмка товара", fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Приёмка товара", fontSize = 26.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            HelpButton(ScreenHelp.HOME, tint = Orange)
+        }
+        HintCard(Hint.HOME_FLOW)
 
         UpdateCard()
 

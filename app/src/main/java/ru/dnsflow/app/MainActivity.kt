@@ -1,5 +1,6 @@
 package ru.dnsflow.app
 
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -16,8 +17,11 @@ import ru.dnsflow.app.ui.AppTheme
 import ru.dnsflow.app.ui.HistoryScreen
 import ru.dnsflow.app.ui.HomeScreen
 import ru.dnsflow.app.ui.JoinScreen
+import ru.dnsflow.app.data.ProblemFilter
+import ru.dnsflow.app.ui.PROBLEMS_LATEST
 import ru.dnsflow.app.ui.ProblemsScreen
 import ru.dnsflow.app.ui.ReceiveScreen
+import ru.dnsflow.app.ui.ReviewScope
 import ru.dnsflow.app.ui.ReviewScreen
 import ru.dnsflow.app.ui.SessionScreen
 import ru.dnsflow.app.ui.SettingsScreen
@@ -60,20 +64,25 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                     // part: -1 = this phone's part of a split check (all if not split), 0 = all places.
+                    // problems: only the unresolved problem places; sid 0 then means every acceptance.
                     composable(
-                        "review/{sid}?placeId={pid}&part={part}",
+                        "review/{sid}?placeId={pid}&part={part}&problems={problems}",
                         listOf(
                             navArgument("sid") { type = NavType.LongType },
                             navArgument("pid") { type = NavType.LongType; defaultValue = -1L },
                             navArgument("part") { type = NavType.IntType; defaultValue = -1 },
+                            navArgument("problems") { type = NavType.BoolType; defaultValue = false },
                         ),
                     ) {
+                        val args = it.arguments!!
+                        val sid = args.getLong("sid")
                         ReviewScreen(
-                            sessionId = it.arguments!!.getLong("sid"),
-                            startPlaceId = it.arguments!!.getLong("pid"),
-                            part = it.arguments!!.getInt("part"),
+                            scope = if (args.getBoolean("problems")) ReviewScope.Problems(sid.takeIf { id -> id != ProblemFilter.ALL_ACCEPTANCES })
+                            else ReviewScope.Acceptance(sid),
+                            startPlaceId = args.getLong("pid"),
+                            part = args.getInt("part"),
                             onBack = back,
-                            openProblems = { nav.navigate("problems") { popUpTo("home") } },
+                            openProblems = { id -> nav.navigate("problems?sid=$id") { popUpTo("home") } },
                         )
                     }
                     composable("damaged/{sid}", listOf(navArgument("sid") { type = NavType.LongType })) {
@@ -87,23 +96,36 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                     composable("history") {
-                        HistoryScreen(onBack = back, openSession = { id -> nav.navigate("session/$id") })
+                        HistoryScreen(onBack = back, openSession = { id, q -> nav.navigate("session/$id?q=${Uri.encode(q)}") })
                     }
-                    composable("session/{sid}", listOf(navArgument("sid") { type = NavType.LongType })) {
+                    // q: search to start with, e.g. the cargo-place number the history was searched by.
+                    composable(
+                        "session/{sid}?q={q}",
+                        listOf(
+                            navArgument("sid") { type = NavType.LongType },
+                            navArgument("q") { type = NavType.StringType; defaultValue = "" },
+                        ),
+                    ) {
                         val sid = it.arguments!!.getLong("sid")
                         SessionScreen(
                             sessionId = sid,
+                            initialQuery = it.arguments!!.getString("q").orEmpty(),
                             onBack = back,
                             openReview = { pid, part -> nav.navigate("review/$sid?placeId=$pid&part=$part") },
                             openReceive = { nav.navigate("receive/$sid") },
                             openJoin = { id -> nav.navigate("join?from=$id") },
                         )
                     }
-                    composable("problems") {
+                    // sid: acceptance to show first; by default the latest one.
+                    composable(
+                        "problems?sid={sid}",
+                        listOf(navArgument("sid") { type = NavType.LongType; defaultValue = PROBLEMS_LATEST }),
+                    ) {
                         ProblemsScreen(
+                            initialSessionId = it.arguments!!.getLong("sid"),
                             onBack = back,
                             openReview = { sid, pid -> nav.navigate("review/$sid?placeId=$pid&part=0") },
-                            reviewAll = { nav.navigate("review/0?part=0") },
+                            reviewProblems = { sid -> nav.navigate("review/$sid?part=0&problems=true") },
                         )
                     }
                     composable("settings") { SettingsScreen(onBack = back) }

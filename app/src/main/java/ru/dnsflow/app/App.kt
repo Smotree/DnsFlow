@@ -8,6 +8,7 @@ import ru.dnsflow.app.data.AppDao
 import ru.dnsflow.app.data.AppDb
 import ru.dnsflow.app.data.Prefs
 import ru.dnsflow.app.lookup.DnsLookup
+import ru.dnsflow.app.ui.help.HintStore
 
 class App : Application() {
     lateinit var db: AppDb
@@ -15,6 +16,8 @@ class App : Application() {
     lateinit var prefs: Prefs
         private set
     lateinit var lookup: DnsLookup
+        private set
+    lateinit var hints: HintStore
         private set
 
     val dao: AppDao get() = db.dao()
@@ -27,6 +30,7 @@ class App : Application() {
         instance = this
         db = AppDb.open(this)
         prefs = Prefs(this)
+        hints = HintStore(prefs)
         lookup = DnsLookup(this)
         lookup.start()
     }

@@ -3,6 +3,14 @@ package ru.dnsflow.app.ui
 import android.app.Activity
 import android.view.WindowManager
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.material.icons.filled.Search
+import ru.dnsflow.app.data.ProblemFilter
+import ru.dnsflow.app.ui.help.HelpButton
+import ru.dnsflow.app.ui.help.Hint
+import ru.dnsflow.app.ui.help.HintCard
+import ru.dnsflow.app.ui.help.ScreenHelp
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,7 +27,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -30,12 +37,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -48,19 +53,45 @@ import ru.dnsflow.app.App
 import ru.dnsflow.app.data.Codes
 import ru.dnsflow.app.data.Place
 import ru.dnsflow.app.data.Repo
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+
+/** Which places the review shows. */
+sealed interface ReviewScope {
+    /** Every place of an acceptance (or this phone's part of it). */
+    data class Acceptance(val sessionId: Long) : ReviewScope
+
+    /** Unresolved problem places of one acceptance, or of all of them when [sessionId] is null. */
+    data class Problems(val sessionId: Long?) : ReviewScope
+}
 
 /**
  * Shows the scanned codes one by one, regenerated from the stored text, so they can be
- * scanned from the phone screen into 1C. [sessionId] 0 means all open problem places.
+ * scanned from the phone screen into 1C.
+ *
+ * @param openProblems opens the problem list of an acceptance.
  */
 @Composable
-fun ReviewScreen(sessionId: Long, startPlaceId: Long, part: Int, onBack: () -> Unit, openProblems: () -> Unit) {
+fun ReviewScreen(
+    scope: ReviewScope,
+    startPlaceId: Long,
+    part: Int,
+    onBack: () -> Unit,
+    openProblems: (sessionId: Long) -> Unit,
+) {
     val app = App.instance
     val prefs = app.prefs
-    val scope = rememberCoroutineScope()
-    val problemsMode = sessionId == 0L
-    val livePlaces by remember {
-        if (problemsMode) app.dao.openProblemPlaces() else app.dao.places(sessionId)
+    val coroutines = rememberCoroutineScope()
+    val problemsMode = scope is ReviewScope.Problems
+    val sessionId = when (scope) {
+        is ReviewScope.Acceptance -> scope.sessionId
+        is ReviewScope.Problems -> scope.sessionId
+    }
+    val livePlaces by remember(scope) {
+        when (scope) {
+            is ReviewScope.Acceptance -> app.dao.places(scope.sessionId)
+            is ReviewScope.Problems -> scope.sessionId?.let { app.dao.openProblemPlaces(it) } ?: app.dao.openProblemPlaces()
+        }
     }.collectAsState(initial = null)
     val products by remember { app.dao.products() }.collectAsState(initial = emptyList())
     val productMap = remember(products) { products.associateBy { it.ean } }
@@ -69,7 +100,7 @@ fun ReviewScreen(sessionId: Long, startPlaceId: Long, part: Int, onBack: () -> U
     var activePart by remember { mutableStateOf<Int?>(if (part >= 0 || problemsMode) maxOf(part, 0) else null) }
     var partsTotal by remember { mutableStateOf(0) }
     LaunchedEffect(Unit) {
-        val s = if (problemsMode) null else app.dao.session(sessionId)
+        val s = (scope as? ReviewScope.Acceptance)?.let { app.dao.session(it.sessionId) }
         partsTotal = s?.splitParts ?: 0
         if (activePart == null) activePart = if (s != null && s.splitParts > 1) s.myPart else 0
     }
@@ -102,19 +133,30 @@ fun ReviewScreen(sessionId: Long, startPlaceId: Long, part: Int, onBack: () -> U
     problemFor?.let { p ->
         ProblemDialog(
             p,
-            onSave = { note -> scope.launch { Repo.setProblem(p.id, true, note) }; problemFor = null },
-            onClear = { scope.launch { Repo.setProblem(p.id, false, "") }; problemFor = null },
+            onSave = { note -> coroutines.launch { Repo.setProblem(p.id, true, note) }; problemFor = null },
+            onClear = { coroutines.launch { Repo.setProblem(p.id, false, "") }; problemFor = null },
             onDismiss = { problemFor = null },
         )
     }
-    if (!problemsMode) ResumeSync(sessionId)
+    if (scope is ReviewScope.Acceptance) ResumeSync(scope.sessionId)
+    var jumping by rememberSaveable { mutableStateOf(false) }
+    if (jumping && order.isNotEmpty()) {
+        val current = remember(order, placesById) { order.map { placesById[it.id] ?: it } }
+        PlaceJumpDialog(
+            places = current,
+            current = index,
+            products = productMap,
+            onPick = { index = it; jumping = false },
+            onDismiss = { jumping = false },
+        )
+    }
 
     Column(Modifier.fillMaxSize().background(Color.White)) {
         Row(
             Modifier.fillMaxWidth().background(Orange).statusBarsPadding().padding(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = Color.White) }
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад", tint = Color.White) }
             Text(
                 when {
                     problemsMode -> "Проблемные — коды для 1С"
@@ -122,10 +164,20 @@ fun ReviewScreen(sessionId: Long, startPlaceId: Long, part: Int, onBack: () -> U
                     else -> "Коды для 1С"
                 },
                 color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f),
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             if (order.isNotEmpty() && index in order.indices) {
-                Text("${index + 1} / ${order.size}", color = Color.White, fontSize = 18.sp, modifier = Modifier.padding(end = 12.dp))
+                // The counter is also the way into the place list, like the search icon next to it.
+                Text(
+                    "${index + 1} / ${order.size}",
+                    color = Color.White, fontSize = 18.sp,
+                    modifier = Modifier.clickable { jumping = true }.padding(horizontal = Dimens.Gap),
+                )
             }
+            if (order.isNotEmpty()) {
+                IconButton(onClick = { jumping = true }) { Icon(Icons.Default.Search, "Перейти к месту", tint = Color.White) }
+            }
+            HelpButton(ScreenHelp.REVIEW)
         }
         if (order.isNotEmpty()) {
             LinearProgressIndicator(
@@ -136,12 +188,17 @@ fun ReviewScreen(sessionId: Long, startPlaceId: Long, part: Int, onBack: () -> U
 
         when {
             frozen == null -> Centered { Text("Загрузка…") }
-            order.isEmpty() -> Centered { Text("Нет мест для показа") }
-            index >= order.size -> Summary(order.mapNotNull { placesById[it.id] }, problemsMode, onBack, openProblems) {
-                index = 0
-            }
+            order.isEmpty() -> EmptyState(
+                if (problemsMode) "Нерешённых проблемных мест нет" else "Нет мест для показа",
+                if (problemsMode) null else "Сначала отсканируйте места в этой приёмке.",
+            )
+            index >= order.size -> Summary(
+                order.mapNotNull { placesById[it.id] }, problemsMode, onBack,
+                openProblems = { openProblems(sessionId ?: ProblemFilter.ALL_ACCEPTANCES) },
+            ) { index = 0 }
             index >= 0 -> {
                 val place = placesById[order[index].id]
+                HintCard(Hint.REVIEW_FLOW, Modifier.padding(horizontal = Dimens.ScreenPadding, vertical = Dimens.SmallGap))
                 if (place == null) {
                     Centered { Text("Место удалено") }
                 } else {
@@ -166,7 +223,7 @@ fun ReviewScreen(sessionId: Long, startPlaceId: Long, part: Int, onBack: () -> U
                     Button(
                         onClick = {
                             val id = order[index].id
-                            scope.launch { Repo.setVerified(id) }
+                            coroutines.launch { Repo.setVerified(id) }
                             index++
                         },
                         modifier = Modifier.weight(2f).height(64.dp),

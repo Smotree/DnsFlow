@@ -106,4 +106,5 @@ data class PendingCheck(
 data class ProblemRow(
     @Embedded val place: Place,
     val sessionTitle: String,
+    val sessionCreatedAt: Long,
 )

@@ -1,0 +1,49 @@
+package ru.dnsflow.app.ui
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+/** Spacing and sizes shared by the screens, so every offset lives in one place. */
+object Dimens {
+    /** Around the content of a screen. */
+    val ScreenPadding = 12.dp
+    /** Around a list and between its cards. */
+    val ListPadding = 8.dp
+    val CardGap = 4.dp
+    val CardPadding = 12.dp
+    /** Between neighbouring controls in a row or column. */
+    val Gap = 8.dp
+    val SmallGap = 4.dp
+    val ChipGap = 6.dp
+    /** Indent of the small caption under a search field. */
+    val CaptionIndent = 12.dp
+
+    val MainButtonHeight = 52.dp
+    val IconSize = 20.dp
+    /** Tallest a help dialog gets before it scrolls. */
+    val HelpMaxHeight = 480.dp
+    /** Rows of the "jump to place" list. */
+    val JumpRowPadding = 10.dp
+    val JumpPositionWidth = 44.dp
+    /** Share of the screen height the "jump to place" list may take. */
+    const val JUMP_LIST_HEIGHT_FRACTION = 0.6f
+}
+
+/** Text sizes shared by the screens. */
+object TextSizes {
+    val Caption = 12.sp
+    val Small = 13.sp
+    val Body = 15.sp
+    val Title = 17.sp
+}
+
+/** Backgrounds shared by the screens. */
+object Surfaces {
+    val Screen = Color(0xFFF4F4F4)
+    val Card = Color.White
+    val Problem = Color(0xFFFFEBEE)
+    val Hint = Color(0xFFFFF8E1)
+    val HintAccent = Color(0xFFF9A825)
+    val GroupHeader = Color(0xFF616161)
+}

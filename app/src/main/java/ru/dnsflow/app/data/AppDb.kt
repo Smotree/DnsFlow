@@ -60,14 +60,20 @@ interface AppDao {
     suspend fun findPlace(sid: Long, raw: String): Place?
     @Query("SELECT COALESCE(MAX(position), 0) FROM places WHERE sessionId = :sid AND deleted = 0") suspend fun maxPosition(sid: Long): Int
     @Query("SELECT * FROM places WHERE deleted = 0 ORDER BY sessionId, position") suspend fun allPlaces(): List<Place>
+    /** Every place of every acceptance: searching the history by a cargo-place number or product. */
+    @Query("SELECT * FROM places WHERE deleted = 0 ORDER BY sessionId, position") fun allPlacesFlow(): Flow<List<Place>>
 
     @Query(
-        """SELECT p.*, s.title AS sessionTitle FROM places p JOIN sessions s ON s.id = p.sessionId
-           WHERE p.problem = 1 AND p.deleted = 0 ORDER BY p.problemResolved, p.scannedAt DESC"""
+        """SELECT p.*, s.title AS sessionTitle, s.createdAt AS sessionCreatedAt
+           FROM places p JOIN sessions s ON s.id = p.sessionId
+           WHERE p.problem = 1 AND p.deleted = 0
+           ORDER BY s.createdAt DESC, p.problemResolved, p.position"""
     )
     fun problems(): Flow<List<ProblemRow>>
     @Query("SELECT * FROM places WHERE problem = 1 AND problemResolved = 0 AND deleted = 0 ORDER BY sessionId, position")
     fun openProblemPlaces(): Flow<List<Place>>
+    @Query("SELECT * FROM places WHERE sessionId = :sid AND problem = 1 AND problemResolved = 0 AND deleted = 0 ORDER BY position")
+    fun openProblemPlaces(sid: Long): Flow<List<Place>>
     @Query("SELECT COUNT(*) FROM places WHERE problem = 1 AND problemResolved = 0 AND deleted = 0")
     fun openProblemCount(): Flow<Int>
 
