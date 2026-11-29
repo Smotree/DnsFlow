@@ -11,8 +11,6 @@ import com.google.android.gms.nearby.connection.ConnectionInfo
 import com.google.android.gms.nearby.connection.ConnectionLifecycleCallback
 import com.google.android.gms.nearby.connection.ConnectionResolution
 import com.google.android.gms.nearby.connection.ConnectionsClient
-import com.google.android.gms.nearby.connection.DiscoveredEndpointInfo
-import com.google.android.gms.nearby.connection.EndpointDiscoveryCallback
 import com.google.android.gms.nearby.connection.Payload
 import com.google.android.gms.nearby.connection.PayloadCallback
 import com.google.android.gms.nearby.connection.PayloadTransferUpdate
@@ -24,7 +22,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -60,8 +57,6 @@ object Sync {
     private const val LINK_ID_PREFIX = "link:"
     private const val NO_PERMISSIONS = "нет разрешений «Устройства поблизости» и «Местоположение» — нажмите здесь"
     private const val BLUETOOTH_OFF = "включите Bluetooth — нажмите здесь"
-    private const val RETRY_SEARCH_MS = 20_000L
-    private const val RETRY_AFTER_DROP_MS = 2_000L
     private const val RENUMBER_DELAY_MS = 400L
     private const val PRODUCTS_PER_MESSAGE = 100
 
@@ -105,7 +100,6 @@ object Sync {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val client: ConnectionsClient by lazy { Nearby.getConnectionsClient(app) }
     private val names = mutableMapOf<String, String>()
-    private var watchdog: Job? = null
 
     /** Read on every start, so a change in the settings applies from the next connection. */
     private fun link() = LinkOptions(app.prefs.syncUseWifi)
@@ -166,7 +160,7 @@ object Sync {
     fun retry() {
         val s = _state.value
         when (s.role) {
-            Role.GUEST -> discover()
+            Role.GUEST -> discover(restart = true)
             Role.HOST -> scope.launch { app.dao.session(s.sessionId)?.let { startHost(it) } }
             Role.NONE -> Unit
         }
@@ -225,21 +219,23 @@ object Sync {
         return sessionId
     }
 
+    /** Guest: keeps looking for the host while out of range and reconnects as soon as it is back. */
+    private val finder by lazy {
+        HostFinder(
+            client, scope, SERVICE_ID, lifecycle, options = ::link,
+            wanted = { _state.value.role == Role.GUEST && !_state.value.connected },
+            onError = ::fail,
+        )
+    }
+
     private fun startGuest(sessionId: Long, uid: String, hostName: String) {
         disconnectAll()
         _state.value = State(Role.GUEST, sessionId, uid, hostName, me = me())
-        discover()
-        // Keep looking while the host is out of range; reconnects as soon as it is back.
-        watchdog?.cancel()
-        watchdog = scope.launch {
-            while (isActive && _state.value.role == Role.GUEST) {
-                delay(RETRY_SEARCH_MS)
-                if (_state.value.role == Role.GUEST && _state.value.peers.isEmpty()) discover()
-            }
-        }
+        discover(restart = true)
     }
 
-    private fun discover() {
+    /** Checks what the search needs, then starts it ([restart]: a fresh scan even if one runs). */
+    private fun discover(restart: Boolean = false) {
         val s = _state.value
         if (s.role != Role.GUEST) return
         startProblem()?.let { problem ->
@@ -251,17 +247,7 @@ object Sync {
             return
         }
         _state.update { it.copy(searching = true, error = null) }
-        client.stopDiscovery()
-        client.startDiscovery(SERVICE_ID, object : EndpointDiscoveryCallback() {
-            override fun onEndpointFound(endpointId: String, info: DiscoveredEndpointInfo) {
-                if (!info.endpointName.startsWith(tag(s.uid) + "|")) return
-                client.requestConnection(endpointName(s.uid), endpointId, lifecycle, link().connection())
-                    .addOnFailureListener { Log.w(TAG, "request failed", it) }
-            }
-
-            override fun onEndpointLost(endpointId: String) {}
-        }, link().discovery())
-            .addOnFailureListener { fail("Не удалось начать поиск телефона", it) }
+        if (restart) finder.start(hostPrefix = tag(s.uid) + "|", myEndpointName = endpointName(s.uid)) else finder.search()
     }
 
     /** Leaves the shared mode for good (the user pressed "disconnect"). */
@@ -272,7 +258,7 @@ object Sync {
     }
 
     private fun disconnectAll() {
-        watchdog?.cancel()
+        finder.stop()
         runCatching {
             client.stopAdvertising()
             client.stopDiscovery()
@@ -303,13 +289,13 @@ object Sync {
         override fun onConnectionResult(endpointId: String, result: ConnectionResolution) {
             if (!result.status.isSuccess) {
                 names.remove(endpointId)
-                if (_state.value.role == Role.GUEST) retryDiscovery()
+                if (_state.value.role == Role.GUEST) finder.onAttemptFailed()
                 return
             }
             _state.update {
                 it.copy(peers = it.peers.filter { p -> p.id != endpointId } + Peer(endpointId, names[endpointId] ?: "?"), searching = false)
             }
-            if (_state.value.role == Role.GUEST) client.stopDiscovery()
+            if (_state.value.role == Role.GUEST) finder.onConnected()
             broadcastRoster()
             scope.launch { sendFullState(endpointId) }
         }
@@ -318,14 +304,10 @@ object Sync {
             names.remove(endpointId)
             _state.update { it.copy(peers = it.peers.filter { p -> p.id != endpointId }) }
             broadcastRoster()
-            if (_state.value.role == Role.GUEST) retryDiscovery()
-        }
-    }
-
-    private fun retryDiscovery() {
-        scope.launch {
-            delay(RETRY_AFTER_DROP_MS)
-            if (_state.value.role == Role.GUEST && _state.value.peers.isEmpty()) discover()
+            if (_state.value.role == Role.GUEST && !_state.value.connected) {
+                _state.update { it.copy(searching = true) }
+                finder.onDisconnected()
+            }
         }
     }
 
@@ -347,7 +329,12 @@ object Sync {
         when (msg.optString("t")) {
             Protocol.HELLO -> {
                 Protocol.readHelloMember(msg)?.let { member ->
-                    _state.update { st -> st.copy(peers = st.peers.map { if (it.id == from) it.copy(member = member) else it }) }
+                    // The same phone back on a new link before the old one timed out: drop the old one.
+                    val stale = s.peers.filter { it.id != from && it.member?.id == member.id }
+                    stale.forEach { runCatching { client.disconnectFromEndpoint(it.id) } }
+                    _state.update { st ->
+                        st.copy(peers = st.peers.filter { it !in stale }.map { if (it.id == from) it.copy(member = member) else it })
+                    }
                     broadcastRoster()
                 }
                 if (s.role == Role.GUEST) app.dao.session(s.sessionId)?.let { local ->
