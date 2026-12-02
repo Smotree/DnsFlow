@@ -6,7 +6,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material.icons.filled.Search
-import ru.dnsflow.app.data.Marking
 import ru.dnsflow.app.data.ProblemFilter
 import ru.dnsflow.app.ui.help.HelpButton
 import ru.dnsflow.app.ui.help.Hint
@@ -15,23 +14,18 @@ import ru.dnsflow.app.ui.help.ScreenHelp
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -53,6 +47,7 @@ import kotlinx.coroutines.launch
 import ru.dnsflow.app.App
 import ru.dnsflow.app.data.Codes
 import ru.dnsflow.app.data.Place
+import ru.dnsflow.app.data.Product
 import ru.dnsflow.app.data.Repo
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
@@ -132,6 +127,14 @@ fun ReviewScreen(
 
     KeepBright(prefs.reviewBrightness)
     var problemFor by remember { mutableStateOf<Place?>(null) }
+    var commentFor by remember { mutableStateOf<Place?>(null) }
+    commentFor?.let { p ->
+        CommentDialog(
+            p,
+            onSave = { text -> coroutines.launch { Repo.setComment(p.id, text) }; commentFor = null },
+            onDismiss = { commentFor = null },
+        )
+    }
     problemFor?.let { p ->
         ProblemDialog(
             p,
@@ -182,9 +185,12 @@ fun ReviewScreen(
             HelpButton(ScreenHelp.REVIEW)
         }
         if (order.isNotEmpty()) {
-            LinearProgressIndicator(
-                progress = { order.count { placesById[it.id]?.verified == true } / order.size.toFloat() },
-                modifier = Modifier.fillMaxWidth(),
+            ScrubBar(
+                count = order.size,
+                current = index.coerceIn(0, order.lastIndex),
+                done = order.count { placesById[it.id]?.verified == true } / order.size.toFloat(),
+                preview = { i -> scrubPreview(i, order.size, placesById[order[i].id] ?: order[i], productMap) },
+                onSeek = { index = it },
             )
         }
 
@@ -208,10 +214,10 @@ fun ReviewScreen(
                         place = place,
                         showEan = prefs.reviewShowEan,
                         missingMark = place.markCode == null && place.ean in markedEans,
-                        product = place.ean?.let { productMap[it] },
-                        productMap = productMap,
+                        products = productMap,
                         modifier = Modifier.weight(1f),
                         onProblem = { problemFor = place },
+                        onComment = { commentFor = place },
                     )
                 }
                 Row(
@@ -232,98 +238,6 @@ fun ReviewScreen(
                         modifier = Modifier.weight(2f).height(64.dp),
                     ) { Text(if (index == order.size - 1) "Готово" else "Далее", fontSize = 20.sp) }
                 }
-            }
-        }
-    }
-}
-
-/**
- * One cargo place: its QR on top and below it the product's code for 1C — the "Честный знак"
- * marking code when the product has one (then the EAN barcode is not shown, only its digits),
- * otherwise the EAN barcode if bound.
- *
- * @param missingMark the product needs a marking code (seen on other boxes) but this box has none.
- */
-@Composable
-private fun PlaceCodes(
-    place: Place,
-    showEan: Boolean,
-    missingMark: Boolean,
-    product: ru.dnsflow.app.data.Product?,
-    productMap: Map<String, ru.dnsflow.app.data.Product>,
-    modifier: Modifier,
-    onProblem: () -> Unit,
-) {
-    val info = Codes.parsePlace(place.raw)
-    val is2d = place.format == "QR_CODE" || place.format == "DATA_MATRIX"
-    val mark = place.markCode
-    val withEan = showEan && place.ean != null && mark == null
-    val twoCodes = withEan || mark != null
-    Column(
-        modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text("Место №${place.position}  ", fontSize = 15.sp, color = Color.Gray)
-            Text(info.number, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-        }
-        CodeImage(
-            place.raw, place.format,
-            Modifier.fillMaxWidth(if (is2d) (if (twoCodes) Dimens.TWO_CODES_2D_FRACTION else 0.85f) else 1f).aspectRatio(if (is2d) 1f else 2.6f),
-        )
-        info.printedAt?.let { Text("Этикетка от $it", color = Color.Gray, fontSize = 12.sp) }
-        Text(
-            "Скан с телефона: ${formatScanTime(place.scannedAt)}" + if (place.scannedBy.isNotBlank()) " · ${place.scannedBy}" else "",
-            color = Color.DarkGray, fontSize = 13.sp, fontWeight = FontWeight.Medium,
-        )
-
-        Spacer(Modifier.height(6.dp))
-        if (place.problem && place.problemNote.isNotBlank()) {
-            Text("Проблема: ${place.problemNote}", color = ProblemRed, fontSize = 13.sp)
-        }
-        // Problem mark and photos share one row to leave room for the gap before the EAN.
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (place.problem) {
-                Button(onClick = onProblem, colors = ButtonDefaults.buttonColors(containerColor = ProblemRed)) {
-                    Text("Проблема…")
-                }
-            } else {
-                OutlinedButton(onClick = onProblem) { Text("Проблема…", color = ProblemRed) }
-            }
-            PhotoStrip(place, Modifier.weight(1f))
-        }
-
-        if (missingMark) {
-            Text("Код маркировки не отсканирован — у этого товара он есть", color = ProblemRed, fontSize = TextSizes.Small, fontWeight = FontWeight.Bold)
-        }
-        if (mark != null) {
-            // A wide empty band between the codes so the 1C scanner reads only the one it is aimed at.
-            Spacer(Modifier.height(Dimens.CodeGap))
-            Text("▼ код маркировки «Честный знак» ▼", color = Color.Gray, fontSize = TextSizes.Caption)
-            CodeImage(mark, Marking.FORMAT, Modifier.fillMaxWidth(Dimens.TWO_CODES_2D_FRACTION).aspectRatio(1f))
-            Marking.parse(mark)?.let { Text("Серийный номер ${it.serial}", color = Color.Gray, fontSize = TextSizes.Caption) }
-        } else if (withEan) {
-            // A wide empty band between the codes so the 1C scanner reads only the one it is aimed at.
-            Spacer(Modifier.height(Dimens.CodeGap))
-            Text("▼ штрихкод товара (EAN) ▼", color = Color.Gray, fontSize = 12.sp)
-            CodeImage(place.ean!!, place.eanFormat ?: "EAN_13", Modifier.fillMaxWidth(0.8f).aspectRatio(3.4f))
-        }
-        Spacer(Modifier.height(6.dp))
-        ProductLine(place.ean, product, Modifier.fillMaxWidth(), large = true)
-
-        // Items the warehouse sent apart from the box under the same label.
-        if (place.pieces > 1) {
-            val eans = place.extraEans.lines().filter { it.isNotBlank() }.groupingBy { it }.eachCount()
-            Spacer(Modifier.height(10.dp))
-            Text(
-                "Отдельно от коробки: ${place.pieces - 1} шт." + if (eans.isEmpty()) " (EAN не сканировали)" else "",
-                color = Color(0xFF6A1B9A), fontSize = 15.sp, fontWeight = FontWeight.Bold,
-            )
-            if (showEan) eans.forEach { (ean, n) ->
-                Spacer(Modifier.height(100.dp))
-                Text("▼ отдельная часть" + if (n > 1) " ×$n ▼" else " ▼", color = Color.Gray, fontSize = 12.sp)
-                CodeImage(ean, "EAN_13", Modifier.fillMaxWidth(0.8f).aspectRatio(3.4f))
-                ProductLine(ean, productMap[ean], Modifier.fillMaxWidth())
             }
         }
     }
@@ -366,4 +280,11 @@ private fun KeepBright(maxBrightness: Boolean) {
             window.attributes = window.attributes.apply { screenBrightness = before }
         }
     }
+}
+
+/** What the jump bar shows under the finger: position, place number, ✓ if shown to 1C, product. */
+private fun scrubPreview(index: Int, count: Int, place: Place, products: Map<String, Product>): String {
+    val head = "${index + 1} / $count  ·  ${Codes.parsePlace(place.raw).number}" + if (place.verified) "  ✓" else ""
+    val product = place.ean?.let(products::get)?.name ?: place.comment.takeIf { it.isNotBlank() }
+    return listOfNotNull(head, product).joinToString("\n")
 }

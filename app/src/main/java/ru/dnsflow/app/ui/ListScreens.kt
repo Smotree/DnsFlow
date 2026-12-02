@@ -178,6 +178,7 @@ fun SessionScreen(
             onRemoveEan = { scope.launch { Repo.attachEan(p.id, null, null) }; selected = null },
             onRemoveMark = { scope.launch { Repo.removeMark(p.id) }; selected = null },
             onProblem = { flag, note -> scope.launch { Repo.setProblem(p.id, flag, note) }; selected = null },
+            onComment = { text -> scope.launch { Repo.setComment(p.id, text) } },
             onDelete = { scope.launch { Repo.deletePlace(p.id) }; selected = null },
         )
     }

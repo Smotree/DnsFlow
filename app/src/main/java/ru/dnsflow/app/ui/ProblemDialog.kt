@@ -74,12 +74,15 @@ fun ProblemEditor(note: String, onNote: (String) -> Unit) {
     }
 }
 
-/** Marks a place as a problem with reasons and a comment, or clears the mark. */
+/**
+ * Marks a place as a problem with reasons and a comment, or clears the mark. What was chosen or
+ * typed is never lost: closing the dialog by tapping outside or Back saves it like "Сохранить".
+ */
 @Composable
 fun ProblemDialog(place: Place, onSave: (note: String) -> Unit, onClear: () -> Unit, onDismiss: () -> Unit) {
     var note by remember { mutableStateOf(place.problemNote) }
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (problemDraftChanged(place, note)) onSave(note) else onDismiss() },
         title = { Text("Проблема: место ${Codes.parsePlace(place.raw).number}") },
         text = { ProblemEditor(note) { note = it } },
         confirmButton = {
@@ -94,3 +97,7 @@ fun ProblemDialog(place: Place, onSave: (note: String) -> Unit, onClear: () -> U
         },
     )
 }
+
+/** The problem part of [place] was edited to [note] and should be saved as a problem. */
+fun problemDraftChanged(place: Place, note: String): Boolean =
+    note != place.problemNote && (place.problem || note.isNotBlank())

@@ -10,7 +10,8 @@ package ru.dnsflow.app.data
  * - scan time: the earliest scan, with who made it;
  * - two different EANs (or marking codes) for one place: the later one is kept, but the place
  *   is marked as a problem with both values so someone checks the box;
- * - a phone before 2.6 knows nothing about marking codes and never overwrites one.
+ * - a group the sending phone does not know (older app: marking codes before 2.6, comments
+ *   before 2.7) comes with [UNKNOWN_AT] and never overwrites anything.
  */
 object Merge {
     data class Outcome(
@@ -21,17 +22,23 @@ object Merge {
         val newEan: String?,
     )
 
-    enum class Group { EAN, PROBLEM, PART, PIECES, DELETED, MARK }
+    enum class Group { EAN, PROBLEM, PART, PIECES, DELETED, MARK, COMMENT }
 
     /** When [g] was last edited; places from phones before 2.2 only know [Place.updatedAt]. */
-    fun Place.editedAt(g: Group): Long = when (g) {
+    fun Place.editedAt(g: Group): Long = storedAt(g).takeIf { it > 0 } ?: updatedAt
+
+    /** The group's own time as stored: 0 = not known (before 2.2), [UNKNOWN_AT] = group unknown to the sender. */
+    private fun Place.storedAt(g: Group): Long = when (g) {
         Group.EAN -> eanAt
         Group.PROBLEM -> problemAt
         Group.PART -> partAt
         Group.PIECES -> piecesAt
         Group.DELETED -> deletedAt
         Group.MARK -> markAt
-    }.takeIf { it > 0 } ?: updatedAt
+        Group.COMMENT -> commentAt
+    }
+
+    private fun Place.knows(g: Group): Boolean = storedAt(g) != UNKNOWN_AT
 
     /**
      * A local edit of [g] at [at]. Groups without their own time first get the old [updatedAt],
@@ -40,6 +47,7 @@ object Merge {
     fun Place.stamp(g: Group, at: Long): Place = copy(
         eanAt = editedAt(Group.EAN), problemAt = editedAt(Group.PROBLEM), partAt = editedAt(Group.PART),
         piecesAt = editedAt(Group.PIECES), deletedAt = editedAt(Group.DELETED), markAt = editedAt(Group.MARK),
+        commentAt = editedAt(Group.COMMENT),
     ).stampOnly(g, at)
 
     private fun Place.stampOnly(g: Group, at: Long): Place = when (g) {
@@ -49,6 +57,7 @@ object Merge {
         Group.PIECES -> copy(piecesAt = at)
         Group.DELETED -> copy(deletedAt = at)
         Group.MARK -> copy(markAt = at)
+        Group.COMMENT -> copy(commentAt = at)
     }.copy(updatedAt = maxOf(updatedAt, at))
 
     private fun take(m: Place, r: Place, g: Group): Place = when (g) {
@@ -58,6 +67,7 @@ object Merge {
         Group.PIECES -> m.copy(pieces = r.pieces, extraEans = r.extraEans)
         Group.DELETED -> m.copy(deleted = r.deleted)
         Group.MARK -> m.copy(markCode = r.markCode)
+        Group.COMMENT -> m.copy(comment = r.comment)
     }.stamp(g, r.editedAt(g))
 
     private fun content(p: Place, g: Group): String = when (g) {
@@ -67,10 +77,19 @@ object Merge {
         Group.PIECES -> "${p.pieces}|${p.extraEans}"
         Group.DELETED -> "${p.deleted}"
         Group.MARK -> "${p.markCode}"
+        Group.COMMENT -> p.comment
+    }
+
+    /** What an older phone could not have told: those groups start empty here. */
+    private fun Place.withoutUnknownGroups(): Place {
+        var p = this
+        if (!knows(Group.MARK)) p = p.copy(markCode = null, markAt = 0)
+        if (!knows(Group.COMMENT)) p = p.copy(comment = "", commentAt = 0)
+        return p
     }
 
     private fun remoteWins(remote: Place, local: Place, g: Group): Boolean {
-        if (g == Group.MARK && remote.markAt == MARK_UNKNOWN) return false
+        if (!remote.knows(g)) return false
         val r = remote.editedAt(g)
         val l = local.editedAt(g)
         return if (r != l) r > l else content(remote, g) > content(local, g)
@@ -79,8 +98,7 @@ object Merge {
     /** Returns null when the remote copy brings nothing new. */
     fun merge(local: Place?, remote: Place, now: Long, localName: String): Outcome? {
         if (local == null) {
-            val known = if (remote.markAt == MARK_UNKNOWN) remote.copy(markCode = null, markAt = 0) else remote
-            return Outcome(known.copy(id = 0), conflict = false, newEan = remote.ean.takeIf { !remote.deleted })
+            return Outcome(remote.withoutUnknownGroups().copy(id = 0), conflict = false, newEan = remote.ean.takeIf { !remote.deleted })
         }
         // Spell out every group's time so a copy from an old phone does not leave zeros behind.
         var m = Group.entries.fold(local) { p, g -> p.stamp(g, local.editedAt(g)) }

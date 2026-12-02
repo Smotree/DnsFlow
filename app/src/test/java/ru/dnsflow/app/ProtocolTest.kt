@@ -4,7 +4,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
-import ru.dnsflow.app.data.MARK_UNKNOWN
+import ru.dnsflow.app.data.UNKNOWN_AT
 import ru.dnsflow.app.data.Marking
 import ru.dnsflow.app.data.Place
 import ru.dnsflow.app.sync.Member
@@ -54,6 +54,6 @@ class ProtocolTest {
         val old = JSONObject().put("raw", "mst1").put("ean", JSONObject.NULL)
         val back = Protocol.placeFromJson(old)
         assertNull(back.markCode)
-        assertEquals(MARK_UNKNOWN, back.markAt)
+        assertEquals(UNKNOWN_AT, back.markAt)
     }
 }

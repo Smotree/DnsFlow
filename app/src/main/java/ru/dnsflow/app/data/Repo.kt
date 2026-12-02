@@ -43,12 +43,20 @@ object Repo {
         return AddResult.Added(place)
     }
 
-    /** A local edit of one group of fields ([Merge.Group]); only that group's time moves. */
+    /**
+     * Read-modify-write of one place in a transaction: two edits at once (a comment and a problem
+     * saved together, or a place arriving from another phone meanwhile) must not overwrite each
+     * other with a stale copy. Returns the stored place, or null when it is gone or unchanged.
+     */
+    private suspend fun edit(placeId: Long, block: (Place) -> Place?): Place? = app.db.withTransaction {
+        val p = dao.place(placeId) ?: return@withTransaction null
+        block(p)?.takeIf { it != p }?.also { dao.updatePlace(it) }
+    }
+
+    /** A local edit of one group of fields ([Merge.Group]); only that group's time moves. Pushed to the other phones. */
     private suspend fun change(placeId: Long, group: Merge.Group, block: (Place) -> Place): Place? {
-        val p = dao.place(placeId) ?: return null
-        val updated = block(p).stamp(group, now())
-        dao.updatePlace(updated)
-        Sync.publish(p.sessionId, listOf(updated))
+        val updated = edit(placeId) { block(it).stamp(group, now()) } ?: return null
+        Sync.publish(updated.sessionId, listOf(updated))
         return updated
     }
 
@@ -93,17 +101,21 @@ object Repo {
         change(placeId, Merge.Group.PROBLEM) { it.copy(problem = problem, problemNote = note ?: it.problemNote, problemResolved = false) }
     }
 
+    /** The place's free comment; blank clears it. */
+    suspend fun setComment(placeId: Long, comment: String) {
+        val text = comment.trim()
+        val updated = edit(placeId) { p -> p.takeIf { it.comment != text }?.copy(comment = text)?.stamp(Merge.Group.COMMENT, now()) }
+        updated?.let { Sync.publish(it.sessionId, listOf(it)) }
+    }
+
     suspend fun setResolved(placeId: Long, resolved: Boolean) {
         change(placeId, Merge.Group.PROBLEM) { it.copy(problemResolved = resolved) }
     }
 
     /** "Shown in 1C" only ever goes from false to true, so it merges by OR and keeps updatedAt. */
     suspend fun setVerified(placeId: Long) {
-        val p = dao.place(placeId) ?: return
-        if (p.verified) return
-        val updated = p.copy(verified = true)
-        dao.updatePlace(updated)
-        Sync.publish(p.sessionId, listOf(updated))
+        val updated = edit(placeId) { it.copy(verified = true) } ?: return
+        Sync.publish(updated.sessionId, listOf(updated))
     }
 
     /** One more separate piece under the same cargo-place label (an item sent apart from the box). */
@@ -115,7 +127,7 @@ object Repo {
     suspend fun removePiece(placeId: Long) {
         change(placeId, Merge.Group.PIECES) {
             val pieces = (it.pieces - 1).coerceAtLeast(1)
-            val eans = it.extraEans.lines().filter { e -> e.isNotBlank() }
+            val eans = Pieces.extraEans(it)
             it.copy(pieces = pieces, extraEans = eans.take(pieces - 1).joinToString("\n"))
         }
     }
@@ -123,20 +135,18 @@ object Repo {
     /** EAN of a separate piece. */
     suspend fun addExtraEan(placeId: Long, ean: String) {
         change(placeId, Merge.Group.PIECES) { p ->
-            p.copy(extraEans = (p.extraEans.lines().filter { it.isNotBlank() } + ean).joinToString("\n"))
+            p.copy(extraEans = (Pieces.extraEans(p) + ean).joinToString("\n"))
         }
         app.lookup.request(ean)
     }
 
     /** Photos stay on this phone: not sent to other phones, so no sync timestamp change. */
     suspend fun addPhoto(placeId: Long, name: String) {
-        val p = dao.place(placeId) ?: return
-        dao.updatePlace(p.copy(photos = (p.photos.lines().filter { it.isNotBlank() } + name).joinToString("\n")))
+        edit(placeId) { p -> p.copy(photos = (p.photos.lines().filter { it.isNotBlank() } + name).joinToString("\n")) }
     }
 
     suspend fun removePhoto(placeId: Long, name: String) {
-        val p = dao.place(placeId) ?: return
-        dao.updatePlace(p.copy(photos = p.photos.lines().filter { it.isNotBlank() && it != name }.joinToString("\n")))
+        edit(placeId) { p -> p.copy(photos = p.photos.lines().filter { it.isNotBlank() && it != name }.joinToString("\n")) }
         java.io.File(java.io.File(app.filesDir, "photos"), name).delete()
     }
 

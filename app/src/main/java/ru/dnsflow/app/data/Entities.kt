@@ -75,15 +75,25 @@ data class Place(
      * null when the product is not marked or the code was not scanned.
      */
     val markCode: String? = null,
-    /** When [markCode] was last edited; [MARK_UNKNOWN] in places from phones before 2.6. */
+    /** When [markCode] was last edited; [UNKNOWN_AT] in places from phones before 2.6. */
     @ColumnInfo(defaultValue = "0") val markAt: Long = 0,
+    /**
+     * Free note about the place that is not a problem: what the product is when its EAN does not
+     * scan, its local code, "проверить что Атлант"…
+     */
+    @ColumnInfo(defaultValue = "''") val comment: String = "",
+    /** When [comment] was last edited; [UNKNOWN_AT] in places from phones before 2.7. */
+    @ColumnInfo(defaultValue = "0") val commentAt: Long = 0,
     /** Unused: reading the label text was tried and removed (not reliable on all labels); kept so the schema stays. */
     @ColumnInfo(defaultValue = "''") val sender: String = "",
     @ColumnInfo(defaultValue = "''") val recipient: String = "",
 )
 
-/** [Place.markAt] of a place from a phone that does not know about marking codes (before 2.6). */
-const val MARK_UNKNOWN = -1L
+/**
+ * Edit time of a group of fields the sending phone does not know about (an older app version):
+ * its copy says nothing about that group and must never overwrite it.
+ */
+const val UNKNOWN_AT = -1L
 
 enum class LookupStatus { PENDING, FOUND, NOT_FOUND, ERROR }
 

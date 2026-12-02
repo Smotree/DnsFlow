@@ -226,6 +226,7 @@ private fun ProblemCard(row: ProblemRow, productMap: Map<String, Product>, onRes
                 Text(Codes.parsePlace(p.raw).number, fontWeight = FontWeight.Bold, fontSize = TextSizes.Title)
                 Text("${row.sessionTitle}, место №${p.position}", fontSize = TextSizes.Caption, color = Color.Gray)
                 if (p.problemNote.isNotBlank()) Text(p.problemNote, color = ProblemRed, fontSize = TextSizes.Small)
+                if (p.comment.isNotBlank()) Text("Комментарий: ${p.comment}", color = CommentInk, fontSize = TextSizes.Small)
                 Spacer(Modifier.height(Dimens.SmallGap))
                 ProductLine(p.ean, p.ean?.let(productMap::get))
             }

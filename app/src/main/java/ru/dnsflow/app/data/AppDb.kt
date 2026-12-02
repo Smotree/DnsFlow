@@ -98,7 +98,7 @@ interface AppDao {
     suspend fun markFailedPending()
 }
 
-@Database(entities = [Session::class, Place::class, Product::class], version = 9, exportSchema = false)
+@Database(entities = [Session::class, Place::class, Product::class], version = 10, exportSchema = false)
 abstract class AppDb : RoomDatabase() {
     abstract fun dao(): AppDao
 
@@ -106,7 +106,7 @@ abstract class AppDb : RoomDatabase() {
         const val NAME = "dnsflow.db"
 
         fun open(context: Context): AppDb =
-            Room.databaseBuilder(context, AppDb::class.java, NAME).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9).build()
+            Room.databaseBuilder(context, AppDb::class.java, NAME).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10).build()
 
         private val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -167,6 +167,14 @@ abstract class AppDb : RoomDatabase() {
                 db.execSQL("ALTER TABLE places ADD COLUMN markCode TEXT")
                 db.execSQL("ALTER TABLE places ADD COLUMN markAt INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("UPDATE places SET markAt = updatedAt")
+            }
+        }
+
+        /** 2.7: a free comment per place, merged between phones on its own. */
+        private val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE places ADD COLUMN comment TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE places ADD COLUMN commentAt INTEGER NOT NULL DEFAULT 0")
             }
         }
     }

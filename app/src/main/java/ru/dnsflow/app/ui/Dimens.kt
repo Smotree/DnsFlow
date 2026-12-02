@@ -28,6 +28,26 @@ object Dimens {
     /** Width share of a 2D code (place QR, marking) when a second code is shown below it. */
     const val TWO_CODES_2D_FRACTION = 0.55f
 
+    /** Width share and shape of the codes on the review screen. */
+    const val PLACE_2D_FRACTION = 0.85f
+    const val EAN_WIDTH_FRACTION = 0.8f
+    const val EAN_ASPECT = 3.4f
+    const val PLACE_1D_ASPECT = 2.6f
+
+    /** Rounded box around a comment. */
+    val CommentPadding = 10.dp
+    val CommentCorner = 8.dp
+
+    /** "Jump by dragging" bar under the review top bar: thin at rest, thicker under the finger. */
+    val ScrubTouchHeight = 28.dp
+    val ScrubTrackHeight = 4.dp
+    val ScrubTrackActiveHeight = 10.dp
+    val ScrubThumbRadius = 7.dp
+    val ScrubThumbActiveRadius = 11.dp
+    /** Where the place preview floats while dragging, below the bar. */
+    val ScrubPreviewOffset = 12.dp
+    val ScrubPreviewPadding = 14.dp
+
     /** Number between the − and + buttons of a stepper. */
     val StepperValueWidth = 32.dp
     /** Rows of the "jump to place" list. */
@@ -56,4 +76,11 @@ object Surfaces {
     /** Scanning step "marking code". */
     val MarkStep = Color(0xFF4527A0)
     val PhotoButton = Color(0xFF455A64)
+    val CommentButton = Color(0xFF37474F)
+    /** Behind a place's comment. */
+    val Comment = Color(0xFFECEFF1)
+    /** Unfilled part of the review progress / jump bar. */
+    val ScrubTrack = Color(0xFFE0E0E0)
+    val ScrubPreview = Color(0xE6212121)
+    val ScrubThumb = Color(0xFF424242)
 }

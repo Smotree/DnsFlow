@@ -5,7 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import ru.dnsflow.app.data.MARK_UNKNOWN
+import ru.dnsflow.app.data.UNKNOWN_AT
 import ru.dnsflow.app.data.Marking
 import ru.dnsflow.app.data.Merge
 import ru.dnsflow.app.data.Merge.stamp
@@ -29,14 +29,14 @@ class MarkMergeTest {
     @Test fun phoneBeforeMarkingsNeverWipesOne() {
         val local = base.copy(markCode = first).stamp(Merge.Group.MARK, T0 + STEP)
         // An old phone edits the problem later; its copy has no marking and no markAt at all.
-        val old = base.copy(id = 0, problem = true, problemNote = "мятая", updatedAt = T0 + 2 * STEP, markAt = MARK_UNKNOWN)
+        val old = base.copy(id = 0, problem = true, problemNote = "мятая", updatedAt = T0 + 2 * STEP, markAt = UNKNOWN_AT)
         val out = Merge.merge(local, old, now = T0 + 3 * STEP, localName = "me")!!
         assertEquals(first, out.place.markCode)
         assertTrue(out.place.problem)
     }
 
     @Test fun newPlaceFromAnOldPhoneHasNoMarking() {
-        val old = base.copy(id = 0, markCode = "junk", markAt = MARK_UNKNOWN)
+        val old = base.copy(id = 0, markCode = "junk", markAt = UNKNOWN_AT)
         val out = Merge.merge(null, old, now = T0, localName = "me")!!
         assertNull(out.place.markCode)
         assertEquals(0L, out.place.markAt)

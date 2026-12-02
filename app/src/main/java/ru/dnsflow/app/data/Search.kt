@@ -38,7 +38,8 @@ object Search {
     /**
      * Digits match the cargo-place number (any part of it, e.g. the last digits), the place's
      * position "№", an EAN (box or separate pieces) or the DNS product code (a marking code holds
-     * the same EAN); words match the product name, the problem note or the marking serial number.
+     * the same EAN) or digits in the comment (a local code typed by hand); words match the product
+     * name, the problem note, the comment or the marking serial number.
      */
     fun matches(place: Place, product: Product?, query: SearchQuery): Boolean {
         if (query.isBlank) return true
@@ -46,10 +47,11 @@ object Search {
             return d == place.position.toString() ||
                 Codes.parsePlace(place.raw).number.contains(d) || place.raw.contains(d) ||
                 place.ean?.contains(d) == true || place.extraEans.contains(d) ||
-                product?.code?.contains(d) == true
+                product?.code?.contains(d) == true || place.comment.contains(d)
         }
         return product?.name?.let { SearchQuery.normalize(it).contains(query.text) } == true ||
             SearchQuery.normalize(place.problemNote).contains(query.text) ||
+            SearchQuery.normalize(place.comment).contains(query.text) ||
             matchesSerial(place, query)
     }
 

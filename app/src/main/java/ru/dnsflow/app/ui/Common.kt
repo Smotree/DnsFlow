@@ -42,6 +42,10 @@ val ProblemRed = Color(0xFFD32F2F)
 val OkGreen = Color(0xFF2E7D32)
 /** "Честный знак" marking code: badges and texts. */
 val MarkBlue = Color(0xFF1565C0)
+/** Separate pieces of a place (items sent apart from the box). */
+val PieceViolet = Color(0xFF6A1B9A)
+/** A place's free comment. */
+val CommentInk = Color(0xFF37474F)
 
 @Composable
 fun AppTheme(content: @Composable () -> Unit) {

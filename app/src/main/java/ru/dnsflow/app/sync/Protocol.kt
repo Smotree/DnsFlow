@@ -2,7 +2,7 @@ package ru.dnsflow.app.sync
 
 import org.json.JSONArray
 import org.json.JSONObject
-import ru.dnsflow.app.data.MARK_UNKNOWN
+import ru.dnsflow.app.data.UNKNOWN_AT
 import ru.dnsflow.app.data.Place
 
 /** Messages exchanged between phones (JSON). Pure so tests can run the same encoding. */
@@ -70,6 +70,7 @@ object Protocol {
         .put("eanAt", p.eanAt).put("problemAt", p.problemAt).put("partAt", p.partAt)
         .put("piecesAt", p.piecesAt).put("deletedAt", p.deletedAt)
         .put("markCode", p.markCode ?: JSONObject.NULL).put("markAt", p.markAt)
+        .put("comment", p.comment).put("commentAt", p.commentAt)
 
     fun placeFromJson(o: JSONObject) = Place(
         sessionId = 0, position = 0,
@@ -84,8 +85,13 @@ object Protocol {
         eanAt = o.optLong("eanAt"), problemAt = o.optLong("problemAt"), partAt = o.optLong("partAt"),
         piecesAt = o.optLong("piecesAt"), deletedAt = o.optLong("deletedAt"),
         // Phones before 2.6 do not send it: their copy must not wipe a marking code here.
-        markCode = o.str("markCode"), markAt = if (o.has("markAt")) o.optLong("markAt") else MARK_UNKNOWN,
+        markCode = o.str("markCode"), markAt = o.timeOrUnknown("markAt"),
+        // Phones before 2.7: same for the comment.
+        comment = o.optString("comment"), commentAt = o.timeOrUnknown("commentAt"),
     )
+
+    /** Edit time of a group, or [UNKNOWN_AT] when the sender's version has no such group. */
+    private fun JSONObject.timeOrUnknown(key: String): Long = if (has(key)) optLong(key) else UNKNOWN_AT
 
     fun JSONObject.str(key: String): String? = if (isNull(key)) null else optString(key).takeIf { it.isNotEmpty() }
 }

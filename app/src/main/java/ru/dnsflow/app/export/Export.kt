@@ -46,8 +46,8 @@ object Export {
             sb.appendLine(
                 listOf(
                     "Приёмка", "№", "Грузовое место", "Код с этикетки", "Тип кода", "Этикетка от", "Отсканировано",
-                    "EAN", "Код DNS", "Товар", "Ссылка", "Проблема", "Комментарий", "Решено", "Проверено в 1С", "Фото",
-                    "Частей", "EAN отдельных частей", "Код маркировки",
+                    "EAN", "Код DNS", "Товар", "Ссылка", "Проблема", "Описание проблемы", "Решено", "Проверено в 1С", "Фото",
+                    "Частей", "EAN отдельных частей", "Код маркировки", "Комментарий",
                 ).joinToString(";")
             )
             for (p in places) {
@@ -64,6 +64,7 @@ object Export {
                         p.pieces.toString(), p.extraEans.lines().filter { it.isNotBlank() }.joinToString(" "),
                         // GS separators are written as "<GS>": invisible in Excel, and needed to rebuild the code.
                         p.markCode?.replace(Marking.GS.toString(), CSV_GS) ?: "",
+                        p.comment,
                     ).joinToString(";") { csv(it) }
                 )
             }

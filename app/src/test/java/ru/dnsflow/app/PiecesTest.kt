@@ -5,6 +5,8 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 import ru.dnsflow.app.data.Merge
 import ru.dnsflow.app.data.Merge.stamp
+import ru.dnsflow.app.data.Piece
+import ru.dnsflow.app.data.Pieces
 import ru.dnsflow.app.data.Place
 import ru.dnsflow.app.ui.separatePieces
 
@@ -15,10 +17,10 @@ class PiecesTest {
     @Test fun cardTextForThreeKettlesApart() {
         assertNull(separatePieces(box))
         val p = box.copy(pieces = 4, extraEans = "4600000000017\n4600000000017\n4600000000017")
-        assertEquals("Отдельно от коробки: 3 шт. — 4600000000017 ×3", separatePieces(p))
+        assertEquals("Всего 4 шт.: коробка + 3 отдельно — 4600000000017 ×3", separatePieces(p))
         val partly = box.copy(pieces = 4, extraEans = "4600000000017")
-        assertEquals("Отдельно от коробки: 3 шт. — 4600000000017 (+2 без EAN)", separatePieces(partly))
-        assertEquals("Отдельно от коробки: 2 шт.", separatePieces(box.copy(pieces = 3)))
+        assertEquals("Всего 4 шт.: коробка + 3 отдельно — 4600000000017 (+2 без EAN)", separatePieces(partly))
+        assertEquals("Всего 3 шт.: коробка + 2 отдельно", separatePieces(box.copy(pieces = 3)))
     }
 
     @Test fun piecesAddedOnAnotherPhoneArrive() {
@@ -55,5 +57,29 @@ class PiecesTest {
         val old = box.copy(problem = true, problemNote = "Коробка вскрыта", updatedAt = 3)
         val merged = Merge.merge(local, old, now = 20, localName = "A")?.place ?: local
         assertEquals(2, merged.pieces)
+    }
+
+    @Test fun everyPieceIsListedOnItsOwn() {
+        // Place 101 of the 02.12 acceptance: a Redmond box, one more Redmond and two Aceline apart.
+        // The review showed "отдельная часть ×2" and read as 3 items instead of 4.
+        val p = box.copy(ean = REDMOND, pieces = 4, extraEans = "$REDMOND\n$ACELINE\n$ACELINE")
+        assertEquals(
+            listOf(Piece(1, 4, REDMOND), Piece(2, 4, REDMOND), Piece(3, 4, ACELINE), Piece(4, 4, ACELINE)),
+            Pieces.of(p),
+        )
+        assertEquals(true, Pieces.of(p).first().isBox)
+    }
+
+    @Test fun unscannedPiecesComeLastAndExtraEansAreCapped() {
+        val p = box.copy(pieces = 3, extraEans = REDMOND)
+        assertEquals(listOf(null, REDMOND, null), Pieces.of(p).map { it.ean })
+        // More EANs than pieces (a piece was removed on another phone): only the pieces count.
+        assertEquals(2, Pieces.of(box.copy(pieces = 2, extraEans = "$REDMOND\n$ACELINE")).size)
+        assertEquals(listOf(Piece(1, 1, null)), Pieces.of(box))
+    }
+
+    private companion object {
+        const val REDMOND = "5055323662768"
+        const val ACELINE = "4680553347171"
     }
 }
