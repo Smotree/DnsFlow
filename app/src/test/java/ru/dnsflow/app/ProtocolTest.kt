@@ -4,6 +4,9 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import ru.dnsflow.app.data.MARK_UNKNOWN
+import ru.dnsflow.app.data.Marking
+import ru.dnsflow.app.data.Place
 import ru.dnsflow.app.sync.Member
 import ru.dnsflow.app.sync.Protocol
 import ru.dnsflow.app.sync.SplitPlan
@@ -37,5 +40,20 @@ class ProtocolTest {
         val plan = Protocol.readSplit(JSONObject().put("t", "split").put("uid", "u").put("parts", 2).put("part", 2))
         assertEquals(SplitPlan(2, emptyMap()), plan)
         assertNull(Protocol.readSplit(JSONObject().put("parts", SplitPlan.MAX_PARTS + 1)))
+    }
+
+    @Test fun markingCodeTravelsByteForByte() {
+        val code = Marking.normalize(MarkingSamples.FIRST)
+        val place = Place(sessionId = 0, position = 0, raw = "mst1", format = "QR_CODE", scannedAt = 1, markCode = code, markAt = 5)
+        val back = Protocol.placeFromJson(JSONObject(Protocol.placeToJson(place, "me").toString()))
+        assertEquals(code, back.markCode)
+        assertEquals(5L, back.markAt)
+    }
+
+    @Test fun placeFromAPhoneBeforeMarkingsIsFlagged() {
+        val old = JSONObject().put("raw", "mst1").put("ean", JSONObject.NULL)
+        val back = Protocol.placeFromJson(old)
+        assertNull(back.markCode)
+        assertEquals(MARK_UNKNOWN, back.markAt)
     }
 }

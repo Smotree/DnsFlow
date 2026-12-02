@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material.icons.filled.Search
+import ru.dnsflow.app.data.Marking
 import ru.dnsflow.app.data.ProblemFilter
 import ru.dnsflow.app.ui.help.HelpButton
 import ru.dnsflow.app.ui.help.Hint
@@ -95,6 +96,7 @@ fun ReviewScreen(
     }.collectAsState(initial = null)
     val products by remember { app.dao.products() }.collectAsState(initial = emptyList())
     val productMap = remember(products) { products.associateBy { it.ean } }
+    val markedEans by remember { app.dao.markedEans() }.collectAsState(initial = emptyList())
 
     // -1 = this phone's part of a split check, 0 = everything, k = part k.
     var activePart by remember { mutableStateOf<Int?>(if (part >= 0 || problemsMode) maxOf(part, 0) else null) }
@@ -205,6 +207,7 @@ fun ReviewScreen(
                     PlaceCodes(
                         place = place,
                         showEan = prefs.reviewShowEan,
+                        missingMark = place.markCode == null && place.ean in markedEans,
                         product = place.ean?.let { productMap[it] },
                         productMap = productMap,
                         modifier = Modifier.weight(1f),
@@ -234,11 +237,18 @@ fun ReviewScreen(
     }
 }
 
-/** One cargo place: its QR on top and, if bound, the product EAN barcode below. */
+/**
+ * One cargo place: its QR on top and below it the product's code for 1C — the "Честный знак"
+ * marking code when the product has one (then the EAN barcode is not shown, only its digits),
+ * otherwise the EAN barcode if bound.
+ *
+ * @param missingMark the product needs a marking code (seen on other boxes) but this box has none.
+ */
 @Composable
 private fun PlaceCodes(
     place: Place,
     showEan: Boolean,
+    missingMark: Boolean,
     product: ru.dnsflow.app.data.Product?,
     productMap: Map<String, ru.dnsflow.app.data.Product>,
     modifier: Modifier,
@@ -246,7 +256,9 @@ private fun PlaceCodes(
 ) {
     val info = Codes.parsePlace(place.raw)
     val is2d = place.format == "QR_CODE" || place.format == "DATA_MATRIX"
-    val withEan = showEan && place.ean != null
+    val mark = place.markCode
+    val withEan = showEan && place.ean != null && mark == null
+    val twoCodes = withEan || mark != null
     Column(
         modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -257,7 +269,7 @@ private fun PlaceCodes(
         }
         CodeImage(
             place.raw, place.format,
-            Modifier.fillMaxWidth(if (is2d) (if (withEan) 0.55f else 0.85f) else 1f).aspectRatio(if (is2d) 1f else 2.6f),
+            Modifier.fillMaxWidth(if (is2d) (if (twoCodes) Dimens.TWO_CODES_2D_FRACTION else 0.85f) else 1f).aspectRatio(if (is2d) 1f else 2.6f),
         )
         info.printedAt?.let { Text("Этикетка от $it", color = Color.Gray, fontSize = 12.sp) }
         Text(
@@ -281,9 +293,18 @@ private fun PlaceCodes(
             PhotoStrip(place, Modifier.weight(1f))
         }
 
-        if (withEan) {
+        if (missingMark) {
+            Text("Код маркировки не отсканирован — у этого товара он есть", color = ProblemRed, fontSize = TextSizes.Small, fontWeight = FontWeight.Bold)
+        }
+        if (mark != null) {
             // A wide empty band between the codes so the 1C scanner reads only the one it is aimed at.
-            Spacer(Modifier.height(120.dp))
+            Spacer(Modifier.height(Dimens.CodeGap))
+            Text("▼ код маркировки «Честный знак» ▼", color = Color.Gray, fontSize = TextSizes.Caption)
+            CodeImage(mark, Marking.FORMAT, Modifier.fillMaxWidth(Dimens.TWO_CODES_2D_FRACTION).aspectRatio(1f))
+            Marking.parse(mark)?.let { Text("Серийный номер ${it.serial}", color = Color.Gray, fontSize = TextSizes.Caption) }
+        } else if (withEan) {
+            // A wide empty band between the codes so the 1C scanner reads only the one it is aimed at.
+            Spacer(Modifier.height(Dimens.CodeGap))
             Text("▼ штрихкод товара (EAN) ▼", color = Color.Gray, fontSize = 12.sp)
             CodeImage(place.ean!!, place.eanFormat ?: "EAN_13", Modifier.fillMaxWidth(0.8f).aspectRatio(3.4f))
         }

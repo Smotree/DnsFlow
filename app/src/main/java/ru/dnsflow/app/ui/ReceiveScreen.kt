@@ -2,6 +2,7 @@ package ru.dnsflow.app.ui
 
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
+import ru.dnsflow.app.data.Marking
 import ru.dnsflow.app.data.Search
 import ru.dnsflow.app.data.SearchQuery
 import ru.dnsflow.app.ui.help.HelpButton
@@ -101,12 +102,49 @@ fun ReceiveScreen(
     var repeatOf by remember { mutableStateOf<Place?>(null) }
     // The EAN being waited for belongs to a separate piece, not to the box.
     var pieceEan by rememberSaveable { mutableStateOf(false) }
+    // Place waiting for its "Честный знак" marking code (step 3, for marked products).
+    var awaitingMarkFor by rememberSaveable { mutableStateOf<Long?>(null) }
+    // Last place scanned here: a marking code scanned after its EAN step still goes to it.
+    var lastPlaceId by rememberSaveable { mutableStateOf<Long?>(null) }
+    // Products seen with a marking code: their boxes are asked for one too.
+    val markedEans by remember { app.dao.markedEans() }.collectAsState(initial = emptyList())
+    val markedSet = remember(markedEans) { markedEans.toSet() }
     val withPermissions = rememberSyncPermissions()
     ResumeSync(sessionId)
     val awaitingPlace = places.firstOrNull { it.id == awaitingEanFor }
+    val markPlace = places.firstOrNull { it.id == awaitingMarkFor }
 
     fun info(text: String) { message = text; messageError = false }
     fun error(text: String) { message = text; messageError = true; Feedback.error(context) }
+    fun show(m: ScanMessage) = if (m.error) error(m.text) else info(m.text)
+
+    /** Waits for the marking code of [placeId] (the EAN step, if any, is over). */
+    fun askMark(placeId: Long) {
+        awaitingEanFor = null
+        pieceEan = false
+        awaitingMarkFor = placeId
+    }
+
+    fun handleMark(raw: String) {
+        // The place asked for it, else the one waiting for its product, else the last one scanned.
+        val target = awaitingMarkFor
+            ?: awaitingEanFor?.takeIf { !pieceEan }
+            ?: lastPlaceId?.takeIf { id -> places.any { it.id == id && it.markCode == null } }
+        if (target == null) {
+            error("Это код маркировки. Сначала сканируйте грузовое место")
+            return
+        }
+        val number = places.firstOrNull { it.id == target }?.let { Codes.parsePlace(it.raw).number } ?: ""
+        scope.launch {
+            val result = Repo.attachMark(target, raw)
+            if (result is Repo.MarkResult.Attached) {
+                Feedback.ok(context)
+                awaitingMarkFor = null
+                if (awaitingEanFor == target) awaitingEanFor = null
+            }
+            show(markMessage(result, number))
+        }
+    }
 
     // A place added from the "label damaged" screen: continue with its EAN like a normal scan.
     LaunchedEffect(recoveredPlaceId) {
@@ -133,7 +171,11 @@ fun ReceiveScreen(
                 is Repo.AddResult.Added -> {
                     Feedback.ok(context)
                     val n = Codes.parsePlace(raw).number
-                    val before = skipped?.let { "EAN для $it пропущен. " } ?: ""
+                    val markSkipped = awaitingMarkFor?.let { id -> places.firstOrNull { it.id == id } }
+                        ?.let { "Код маркировки для ${Codes.parsePlace(it.raw).number} пропущен. " }
+                    awaitingMarkFor = null
+                    lastPlaceId = r.place.id
+                    val before = markSkipped ?: skipped?.let { "EAN для $it пропущен. " } ?: ""
                     if (askEan) {
                         awaitingEanFor = r.place.id
                         info("${before}✓ Место $n принято")
@@ -157,6 +199,10 @@ fun ReceiveScreen(
             error("Это QR приглашения — его сканируют через «Присоединиться» на главном экране")
             return
         }
+        if (Marking.isMarking(raw, format)) {
+            handleMark(raw)
+            return
+        }
         val target = awaitingEanFor
         if (Codes.isProduct(format)) {
             if (target == null) {
@@ -169,7 +215,16 @@ fun ReceiveScreen(
                 awaitingEanFor = null
                 pieceEan = false
                 Feedback.ok(context)
-                info(if (forPiece) "✓ EAN отдельной части $raw" else "✓ EAN $raw привязан")
+                val needsMark = !forPiece && raw in markedSet &&
+                    places.firstOrNull { it.id == target }?.markCode == null
+                when {
+                    forPiece -> info("✓ EAN отдельной части $raw")
+                    needsMark -> {
+                        askMark(target)
+                        info("✓ EAN $raw привязан. Товар с маркировкой — сканируйте код «Честный знак»")
+                    }
+                    else -> info("✓ EAN $raw привязан")
+                }
             }
         } else if (Codes.isPlaceCode(raw, format)) {
             // A new cargo place while waiting for EAN means the EAN was skipped.
@@ -222,7 +277,7 @@ fun ReceiveScreen(
                             menu = false
                             askEan = !askEan
                             app.prefs.askEan = askEan
-                            if (!askEan) awaitingEanFor = null
+                            if (!askEan) { awaitingEanFor = null; awaitingMarkFor = null }
                         },
                     )
                 }
@@ -236,7 +291,8 @@ fun ReceiveScreen(
                 paused = selected != null || confirmFinish || showShare || problemFor != null,
                 torch = torch,
                 pick = { codes ->
-                    codes.firstOrNull { Sync.isInvite(it.first) } ?: Codes.pick(codes, waitingForEan = awaitingEanFor != null)
+                    codes.firstOrNull { Sync.isInvite(it.first) }
+                        ?: Codes.pick(codes, waitingForEan = awaitingEanFor != null, waitingForMark = awaitingMarkFor != null)
                 },
                 onCode = { raw, format -> handleCode(raw, format) },
             )
@@ -245,7 +301,7 @@ fun ReceiveScreen(
                 CameraChip(if (askEan) "место + EAN" else "только места", active = !askEan) {
                     askEan = !askEan
                     app.prefs.askEan = askEan
-                    if (!askEan) awaitingEanFor = null
+                    if (!askEan) { awaitingEanFor = null; awaitingMarkFor = null }
                 }
                 CameraChip(if (torch) "свет вкл" else "свет", active = torch) { torch = !torch }
             }
@@ -253,12 +309,20 @@ fun ReceiveScreen(
 
         // The current step: what to scan now, the last result, and the actions for this step.
         val eanStep = awaitingPlace != null
+        val markStep = markPlace != null
         Column(
-            Modifier.fillMaxWidth().background(if (eanStep) Color(0xFF1565C0) else Color(0xFF263238)).padding(12.dp),
+            Modifier.fillMaxWidth().background(
+                when {
+                    markStep -> Surfaces.MarkStep
+                    eanStep -> Color(0xFF1565C0)
+                    else -> Color(0xFF263238)
+                }
+            ).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(
-                if (eanStep && pieceEan) "EAN отдельной части места ${Codes.parsePlace(awaitingPlace!!.raw).number}"
+                if (markStep) "Шаг 3: код маркировки для ${Codes.parsePlace(markPlace!!.raw).number}"
+                else if (eanStep && pieceEan) "EAN отдельной части места ${Codes.parsePlace(awaitingPlace!!.raw).number}"
                 else if (eanStep) "Шаг 2: EAN товара для ${Codes.parsePlace(awaitingPlace!!.raw).number}"
                 else if (askEan) "Шаг 1: QR грузового места" else "Сканируйте QR грузового места",
                 color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold,
@@ -296,22 +360,22 @@ fun ReceiveScreen(
                     OutlinedButton(onClick = { repeatOf = null; info("Повтор пропущен") }) { Text("Нет, повтор", color = Color.White) }
                 }
             }
-            if (eanStep) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = { awaitingEanFor = null; pieceEan = false; info("EAN пропущен") },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
-                        modifier = Modifier.weight(1f),
-                    ) { Text("Пропустить") }
-                    Button(
-                        onClick = { problemFor = awaitingPlace },
-                        colors = ButtonDefaults.buttonColors(containerColor = ProblemRed),
-                    ) { Text("Проблема") }
-                    Button(
-                        onClick = { takePhoto(awaitingPlace!!.id) },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF455A64)),
-                    ) { Text("Фото") }
+            if (markStep) {
+                Text("Квадратный DataMatrix «Честный знак» на коробке товара", color = Color.White, fontSize = TextSizes.Small)
+                StepActions(
+                    onSkip = { awaitingMarkFor = null; info("Код маркировки пропущен") },
+                    onProblem = { problemFor = markPlace },
+                    onPhoto = { takePhoto(markPlace!!.id) },
+                )
+            } else if (eanStep) {
+                if (!pieceEan && awaitingPlace!!.ean == null) {
+                    Text("Есть код маркировки «Честный знак»? Можно сразу его — EAN возьмётся из него", color = Color.White, fontSize = TextSizes.Small)
                 }
+                StepActions(
+                    onSkip = { awaitingEanFor = null; pieceEan = false; info("EAN пропущен") },
+                    onProblem = { problemFor = awaitingPlace },
+                    onPhoto = { takePhoto(awaitingPlace!!.id) },
+                )
             } else if (repeatOf == null) {
                 OutlinedButton(onClick = openDamaged, modifier = Modifier.fillMaxWidth()) {
                     Text("QR не читается — этикетка повреждена", color = Color.White)
@@ -341,7 +405,11 @@ fun ReceiveScreen(
         if (searching) PlaceSearchField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 8.dp))
         LazyColumn(Modifier.weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp)) {
             items(shown, key = { it.id }, contentType = { "place" }) { p ->
-                PlaceCard(p, productMap[p.ean], highlighted = p.id == awaitingEanFor) { selected = p }
+                PlaceCard(
+                    p, productMap[p.ean],
+                    highlighted = p.id == awaitingEanFor || p.id == awaitingMarkFor,
+                    needsMark = p.markCode == null && p.ean in markedSet,
+                ) { selected = p }
             }
         }
 
@@ -356,13 +424,16 @@ fun ReceiveScreen(
         PlaceActionsDialog(
             place = p,
             onDismiss = { selected = null },
-            onScanEan = { awaitingEanFor = p.id; pieceEan = false; info("Сканируйте EAN для места ${Codes.parsePlace(p.raw).number}"); selected = null },
-            onScanPieceEan = { awaitingEanFor = p.id; pieceEan = true; info("Сканируйте EAN отдельной части"); selected = null },
+            onScanEan = { awaitingMarkFor = null; awaitingEanFor = p.id; pieceEan = false; info("Сканируйте EAN для места ${Codes.parsePlace(p.raw).number}"); selected = null },
+            onScanPieceEan = { awaitingMarkFor = null; awaitingEanFor = p.id; pieceEan = true; info("Сканируйте EAN отдельной части"); selected = null },
             onRemoveEan = { scope.launch { Repo.attachEan(p.id, null, null) }; selected = null },
+            onScanMark = { askMark(p.id); info("Сканируйте код маркировки для места ${Codes.parsePlace(p.raw).number}"); selected = null },
+            onRemoveMark = { scope.launch { Repo.removeMark(p.id) }; selected = null },
             onProblem = { flag, note -> scope.launch { Repo.setProblem(p.id, flag, note) }; selected = null },
             onDelete = {
                 scope.launch { Repo.deletePlace(p.id) }
                 if (awaitingEanFor == p.id) awaitingEanFor = null
+                if (awaitingMarkFor == p.id) awaitingMarkFor = null
                 selected = null
             },
         )
@@ -402,6 +473,8 @@ fun PlaceCard(
     p: Place,
     product: ru.dnsflow.app.data.Product?,
     highlighted: Boolean = false,
+    /** The product needs a "Честный знак" code (seen on other boxes): flag a box without one. */
+    needsMark: Boolean = false,
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
@@ -424,11 +497,14 @@ fun PlaceCard(
                 val photoCount = p.photos.lines().count { it.isNotBlank() }
                 if (p.pieces > 1) { Badge("частей ${p.pieces}", Color(0xFF6A1B9A)); Spacer(Modifier.width(4.dp)) }
                 if (photoCount > 0) { Badge("фото $photoCount", Color(0xFF455A64)); Spacer(Modifier.width(4.dp)) }
+                if (p.markCode != null) { Badge("маркировка", MarkBlue); Spacer(Modifier.width(4.dp)) }
+                else if (needsMark) { Badge("нет маркировки", ProblemRed); Spacer(Modifier.width(4.dp)) }
                 if (p.verified) { Badge("✓ 1С", OkGreen); Spacer(Modifier.width(4.dp)) }
                 if (p.problem) Badge(if (p.problemResolved) "решено" else "проблема", if (p.problemResolved) OkGreen else ProblemRed)
             }
             if (p.problem && p.problemNote.isNotBlank()) Text(p.problemNote, color = ProblemRed, fontSize = 13.sp)
             if (p.ean != null) ProductLine(p.ean, product)
+            p.markCode?.let(Marking::parse)?.let { Text("Маркировка: серийный ${it.serial}", fontSize = 12.sp, color = MarkBlue) }
             separatePieces(p)?.let { Text(it, fontSize = 13.sp, color = Color(0xFF6A1B9A)) }
             Text(
                 listOfNotNull("скан $time", p.scannedBy.takeIf { it.isNotBlank() }).joinToString("  ·  "),
@@ -445,6 +521,9 @@ fun PlaceActionsDialog(
     onScanEan: (() -> Unit)?,
     onScanPieceEan: (() -> Unit)? = null,
     onRemoveEan: () -> Unit,
+    /** Wait for this place's marking code (null where the camera is not open). */
+    onScanMark: (() -> Unit)? = null,
+    onRemoveMark: () -> Unit,
     onProblem: (Boolean, String) -> Unit,
     onDelete: (() -> Unit)?,
 ) {
@@ -494,6 +573,16 @@ fun PlaceActionsDialog(
                 if (place.ean != null) {
                     OutlinedButton(onClick = onRemoveEan, modifier = Modifier.fillMaxWidth()) { Text("Отвязать EAN") }
                 }
+                val mark = (live ?: place).markCode
+                mark?.let(Marking::parse)?.let { Text("Код маркировки: серийный ${it.serial}", fontSize = 13.sp, color = MarkBlue) }
+                if (onScanMark != null) {
+                    OutlinedButton(onClick = onScanMark, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (mark == null) "Сканировать код маркировки" else "Пересканировать код маркировки")
+                    }
+                }
+                if (mark != null) {
+                    OutlinedButton(onClick = onRemoveMark, modifier = Modifier.fillMaxWidth()) { Text("Удалить код маркировки") }
+                }
                 if (onDelete != null) {
                     TextButton(onClick = { if (confirmDelete) onDelete() else confirmDelete = true }) {
                         Text(if (confirmDelete) "Точно удалить?" else "Удалить место", color = ProblemRed)
@@ -514,4 +603,18 @@ fun separatePieces(p: Place): String? {
     return "Отдельно от коробки: ${p.pieces - 1} шт." +
         (if (listed.isNotEmpty()) " — $listed" else "") +
         (if (unscanned > 0 && listed.isNotEmpty()) " (+$unscanned без EAN)" else "")
+}
+
+/** Skip / problem / photo buttons of a scanning step. */
+@Composable
+private fun StepActions(onSkip: () -> Unit, onProblem: () -> Unit, onPhoto: () -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(Dimens.Gap)) {
+        Button(
+            onClick = onSkip,
+            colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
+            modifier = Modifier.weight(1f),
+        ) { Text("Пропустить") }
+        Button(onClick = onProblem, colors = ButtonDefaults.buttonColors(containerColor = ProblemRed)) { Text("Проблема") }
+        Button(onClick = onPhoto, colors = ButtonDefaults.buttonColors(containerColor = Surfaces.PhotoButton)) { Text("Фото") }
+    }
 }

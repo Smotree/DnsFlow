@@ -58,6 +58,37 @@ object Repo {
         return updated
     }
 
+    /** Outcome of binding a scanned marking code to a place. */
+    sealed interface MarkResult {
+        /** Bound; [eanFromMark] when the place had no EAN and got the one inside the code. */
+        data class Attached(val place: Place, val eanFromMark: String?) : MarkResult
+        /** This very unit is already bound to another place of the acceptance. */
+        data class TakenBy(val place: Place) : MarkResult
+        /** The code is of another product than the place's EAN. */
+        data class OtherProduct(val markEan: String, val placeEan: String) : MarkResult
+        data object NotMarking : MarkResult
+    }
+
+    /**
+     * Binds the marking code [raw] (as scanned) to the place. The code holds the product's GTIN,
+     * so a place without an EAN gets it from there; a place with another EAN is refused.
+     */
+    suspend fun attachMark(placeId: Long, raw: String): MarkResult {
+        val marking = Marking.parse(raw) ?: return MarkResult.NotMarking
+        val code = Marking.normalize(raw)
+        val p = dao.place(placeId) ?: return MarkResult.NotMarking
+        dao.placeWithMark(p.sessionId, code)?.takeIf { it.id != p.id }?.let { return MarkResult.TakenBy(it) }
+        if (p.ean != null && p.ean != marking.ean) return MarkResult.OtherProduct(marking.ean, p.ean)
+        val updated = change(placeId, Merge.Group.MARK) { it.copy(markCode = code) } ?: return MarkResult.NotMarking
+        val eanFromMark = marking.ean.takeIf { p.ean == null }
+        val result = eanFromMark?.let { attachEan(placeId, it, marking.eanFormat) } ?: updated
+        return MarkResult.Attached(result, eanFromMark)
+    }
+
+    suspend fun removeMark(placeId: Long) {
+        change(placeId, Merge.Group.MARK) { it.copy(markCode = null) }
+    }
+
     suspend fun setProblem(placeId: Long, problem: Boolean, note: String? = null) {
         change(placeId, Merge.Group.PROBLEM) { it.copy(problem = problem, problemNote = note ?: it.problemNote, problemResolved = false) }
     }

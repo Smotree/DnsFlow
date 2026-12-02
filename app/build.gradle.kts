@@ -15,8 +15,8 @@ android {
         applicationId = "ru.dnsflow.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 16
-        versionName = "2.5"
+        versionCode = 17
+        versionName = "2.6"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Phones only: x86 builds of the native OCR/ML libraries doubled the APK size.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }

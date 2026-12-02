@@ -6,6 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import ru.dnsflow.app.data.LookupStatus
+import ru.dnsflow.app.data.Marking
 import ru.dnsflow.app.data.Place
 import ru.dnsflow.app.data.Product
 import ru.dnsflow.app.data.Search
@@ -69,4 +70,12 @@ class SearchTest {
     }
 
     private fun summary(s: Session) = SessionSummary(s, placeCount = 0, eanCount = 0, problemCount = 0)
+
+    @Test fun findsByAPieceOfTheMarkingSerial() {
+        val marked = place.copy(markCode = Marking.normalize(MarkingSamples.FIRST))
+        assertTrue(Search.matches(marked, product, "symhe6"))
+        assertFalse("too short to mean anything", Search.matches(marked, product, "symh"))
+        // The signature and key are not something anyone types.
+        assertFalse(Search.matches(marked, product, "k6seqymctk"))
+    }
 }

@@ -9,6 +9,7 @@ import kotlinx.coroutines.withContext
 import ru.dnsflow.app.App
 import ru.dnsflow.app.data.AppDb
 import ru.dnsflow.app.data.Codes
+import ru.dnsflow.app.data.Marking
 import ru.dnsflow.app.data.Place
 import ru.dnsflow.app.data.Session
 import java.io.File
@@ -18,6 +19,8 @@ import java.util.Locale
 
 /** CSV export (opens in Excel) and database backup/restore. */
 object Export {
+    /** How the invisible GS separator of a marking code is written to CSV. */
+    private const val CSV_GS = "<GS>"
     private val dao get() = App.instance.dao
     private val stamp get() = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
     private val timeFmt = SimpleDateFormat("dd.MM.yyyy HH:mm:ss", Locale.US)
@@ -44,7 +47,7 @@ object Export {
                 listOf(
                     "Приёмка", "№", "Грузовое место", "Код с этикетки", "Тип кода", "Этикетка от", "Отсканировано",
                     "EAN", "Код DNS", "Товар", "Ссылка", "Проблема", "Комментарий", "Решено", "Проверено в 1С", "Фото",
-                    "Частей", "EAN отдельных частей",
+                    "Частей", "EAN отдельных частей", "Код маркировки",
                 ).joinToString(";")
             )
             for (p in places) {
@@ -59,6 +62,8 @@ object Export {
                         if (p.verified) "да" else "",
                         p.photos.lines().count { it.isNotBlank() }.takeIf { it > 0 }?.toString() ?: "",
                         p.pieces.toString(), p.extraEans.lines().filter { it.isNotBlank() }.joinToString(" "),
+                        // GS separators are written as "<GS>": invisible in Excel, and needed to rebuild the code.
+                        p.markCode?.replace(Marking.GS.toString(), CSV_GS) ?: "",
                     ).joinToString(";") { csv(it) }
                 )
             }

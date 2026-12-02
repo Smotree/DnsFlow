@@ -2,6 +2,7 @@ package ru.dnsflow.app.sync
 
 import org.json.JSONArray
 import org.json.JSONObject
+import ru.dnsflow.app.data.MARK_UNKNOWN
 import ru.dnsflow.app.data.Place
 
 /** Messages exchanged between phones (JSON). Pure so tests can run the same encoding. */
@@ -68,6 +69,7 @@ object Protocol {
         .put("pieces", p.pieces).put("extraEans", p.extraEans)
         .put("eanAt", p.eanAt).put("problemAt", p.problemAt).put("partAt", p.partAt)
         .put("piecesAt", p.piecesAt).put("deletedAt", p.deletedAt)
+        .put("markCode", p.markCode ?: JSONObject.NULL).put("markAt", p.markAt)
 
     fun placeFromJson(o: JSONObject) = Place(
         sessionId = 0, position = 0,
@@ -81,6 +83,8 @@ object Protocol {
         // Absent from phones before 2.2: 0 falls back to updatedAt.
         eanAt = o.optLong("eanAt"), problemAt = o.optLong("problemAt"), partAt = o.optLong("partAt"),
         piecesAt = o.optLong("piecesAt"), deletedAt = o.optLong("deletedAt"),
+        // Phones before 2.6 do not send it: their copy must not wipe a marking code here.
+        markCode = o.str("markCode"), markAt = if (o.has("markAt")) o.optLong("markAt") else MARK_UNKNOWN,
     )
 
     fun JSONObject.str(key: String): String? = if (isNull(key)) null else optString(key).takeIf { it.isNotEmpty() }

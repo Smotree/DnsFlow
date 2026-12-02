@@ -69,6 +69,8 @@ fun SessionScreen(
     val places by remember { app.dao.places(sessionId) }.collectAsState(initial = emptyList())
     val products by remember { app.dao.products() }.collectAsState(initial = emptyList())
     val productMap = remember(products) { products.associateBy { it.ean } }
+    val markedEans by remember { app.dao.markedEans() }.collectAsState(initial = emptyList())
+    val markedSet = remember(markedEans) { markedEans.toSet() }
     var selected by remember { mutableStateOf<Place?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
     var rename by remember { mutableStateOf<String?>(null) }
@@ -159,7 +161,11 @@ fun SessionScreen(
         }
         LazyColumn(Modifier.weight(1f).navigationBarsPadding(), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
             items(shown, key = { it.id }, contentType = { "place" }) { p ->
-                PlaceCard(p, productMap[p.ean], onLongClick = { selected = p }) { openReview(p.id, 0) }
+                PlaceCard(
+                    p, productMap[p.ean],
+                    needsMark = p.markCode == null && p.ean in markedSet,
+                    onLongClick = { selected = p },
+                ) { openReview(p.id, 0) }
             }
         }
     }
@@ -170,6 +176,7 @@ fun SessionScreen(
             onDismiss = { selected = null },
             onScanEan = null,
             onRemoveEan = { scope.launch { Repo.attachEan(p.id, null, null) }; selected = null },
+            onRemoveMark = { scope.launch { Repo.removeMark(p.id) }; selected = null },
             onProblem = { flag, note -> scope.launch { Repo.setProblem(p.id, flag, note) }; selected = null },
             onDelete = { scope.launch { Repo.deletePlace(p.id) }; selected = null },
         )

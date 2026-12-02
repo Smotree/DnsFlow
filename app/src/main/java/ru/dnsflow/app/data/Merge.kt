@@ -8,8 +8,9 @@ package ru.dnsflow.app.data
  *   stale copy that edits one group can no longer wipe another group edited elsewhere;
  * - "shown in 1C": once true on any phone, true everywhere;
  * - scan time: the earliest scan, with who made it;
- * - two different EANs for one place: the later one is kept, but the place is marked as a
- *   problem with both values so someone checks the box.
+ * - two different EANs (or marking codes) for one place: the later one is kept, but the place
+ *   is marked as a problem with both values so someone checks the box;
+ * - a phone before 2.6 knows nothing about marking codes and never overwrites one.
  */
 object Merge {
     data class Outcome(
@@ -20,7 +21,7 @@ object Merge {
         val newEan: String?,
     )
 
-    enum class Group { EAN, PROBLEM, PART, PIECES, DELETED }
+    enum class Group { EAN, PROBLEM, PART, PIECES, DELETED, MARK }
 
     /** When [g] was last edited; places from phones before 2.2 only know [Place.updatedAt]. */
     fun Place.editedAt(g: Group): Long = when (g) {
@@ -29,6 +30,7 @@ object Merge {
         Group.PART -> partAt
         Group.PIECES -> piecesAt
         Group.DELETED -> deletedAt
+        Group.MARK -> markAt
     }.takeIf { it > 0 } ?: updatedAt
 
     /**
@@ -37,7 +39,7 @@ object Merge {
      */
     fun Place.stamp(g: Group, at: Long): Place = copy(
         eanAt = editedAt(Group.EAN), problemAt = editedAt(Group.PROBLEM), partAt = editedAt(Group.PART),
-        piecesAt = editedAt(Group.PIECES), deletedAt = editedAt(Group.DELETED),
+        piecesAt = editedAt(Group.PIECES), deletedAt = editedAt(Group.DELETED), markAt = editedAt(Group.MARK),
     ).stampOnly(g, at)
 
     private fun Place.stampOnly(g: Group, at: Long): Place = when (g) {
@@ -46,6 +48,7 @@ object Merge {
         Group.PART -> copy(partAt = at)
         Group.PIECES -> copy(piecesAt = at)
         Group.DELETED -> copy(deletedAt = at)
+        Group.MARK -> copy(markAt = at)
     }.copy(updatedAt = maxOf(updatedAt, at))
 
     private fun take(m: Place, r: Place, g: Group): Place = when (g) {
@@ -54,6 +57,7 @@ object Merge {
         Group.PART -> m.copy(part = r.part)
         Group.PIECES -> m.copy(pieces = r.pieces, extraEans = r.extraEans)
         Group.DELETED -> m.copy(deleted = r.deleted)
+        Group.MARK -> m.copy(markCode = r.markCode)
     }.stamp(g, r.editedAt(g))
 
     private fun content(p: Place, g: Group): String = when (g) {
@@ -62,9 +66,11 @@ object Merge {
         Group.PART -> "${p.part}"
         Group.PIECES -> "${p.pieces}|${p.extraEans}"
         Group.DELETED -> "${p.deleted}"
+        Group.MARK -> "${p.markCode}"
     }
 
     private fun remoteWins(remote: Place, local: Place, g: Group): Boolean {
+        if (g == Group.MARK && remote.markAt == MARK_UNKNOWN) return false
         val r = remote.editedAt(g)
         val l = local.editedAt(g)
         return if (r != l) r > l else content(remote, g) > content(local, g)
@@ -73,7 +79,8 @@ object Merge {
     /** Returns null when the remote copy brings nothing new. */
     fun merge(local: Place?, remote: Place, now: Long, localName: String): Outcome? {
         if (local == null) {
-            return Outcome(remote.copy(id = 0), conflict = false, newEan = remote.ean.takeIf { !remote.deleted })
+            val known = if (remote.markAt == MARK_UNKNOWN) remote.copy(markCode = null, markAt = 0) else remote
+            return Outcome(known.copy(id = 0), conflict = false, newEan = remote.ean.takeIf { !remote.deleted })
         }
         // Spell out every group's time so a copy from an old phone does not leave zeros behind.
         var m = Group.entries.fold(local) { p, g -> p.stamp(g, local.editedAt(g)) }
@@ -94,9 +101,23 @@ object Merge {
                 ),
             ).stamp(Group.PROBLEM, maxOf(now, m.editedAt(Group.PROBLEM) + 1, remote.updatedAt + 1))
         }
+        if (m.markCode != local.markCode && !m.deleted && !local.deleted && local.markCode != null && m.markCode != null) {
+            val note = markConflictNote(local.markCode, m.markCode)
+            if (!m.problemNote.contains(note)) {
+                conflict = true
+                m = m.copy(problem = true, problemResolved = false, problemNote = joinNotes(m.problemNote, note))
+                    .stamp(Group.PROBLEM, maxOf(now, m.editedAt(Group.PROBLEM) + 1, remote.updatedAt + 1))
+            }
+        }
         if (remote.scannedAt < m.scannedAt) m = m.copy(scannedAt = remote.scannedAt, scannedBy = remote.scannedBy)
         if (remote.verified && !m.verified) m = m.copy(verified = true)
         return if (m == local) null else Outcome(m, conflict, newEan)
+    }
+
+    /** Two phones scanned different units for one box: the serials tell which units. */
+    private fun markConflictNote(local: String, kept: String): String {
+        fun serial(code: String) = Marking.parse(code)?.serial ?: code
+        return "Код маркировки различается: ${serial(local)} и ${serial(kept)} — оставлен ${serial(kept)}"
     }
 
     fun joinNotes(a: String, b: String): String = when {

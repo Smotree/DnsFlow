@@ -29,16 +29,23 @@ object Codes {
 
     /**
      * Picks the code that matters from everything the camera sees at once. A product box carries
-     * many codes (serial number, part number, maker's QR, EAN, UPC); only the cargo-place code and
-     * the product EAN count. While waiting for the EAN the EAN wins, otherwise the place code.
+     * many codes (serial number, part number, maker's QR, EAN, UPC); only the cargo-place code,
+     * the "Честный знак" marking code and the product EAN count. While waiting for the product the
+     * marking code wins (it holds the EAN too), then the EAN; otherwise the place code.
      * Codes that are neither are ignored, so a serial number is never taken for a cargo place.
      * UPC-E is ignored too: goods here never carry it, but ML Kit "finds" one inside other barcodes.
      */
-    fun pick(codes: List<Pair<String, String>>, waitingForEan: Boolean): Pair<String, String>? {
+    fun pick(codes: List<Pair<String, String>>, waitingForEan: Boolean, waitingForMark: Boolean = false): Pair<String, String>? {
         val place = codes.firstOrNull { (raw, fmt) -> isPlaceCode(raw, fmt) }
         val product = codes.filter { isProduct(it.second) && it.second != "UPC_E" }
             .minByOrNull { (raw, fmt) -> productRank(raw, fmt) }
-        return if (waitingForEan) product ?: place else place ?: product
+        val mark = codes.firstOrNull { (raw, fmt) -> Marking.isMarking(raw, fmt) }
+        return when {
+            // The marking code holds the EAN too, so it is the better answer to "scan the product".
+            waitingForMark -> mark ?: place
+            waitingForEan -> mark ?: product ?: place
+            else -> place ?: mark ?: product
+        }
     }
 
     /**

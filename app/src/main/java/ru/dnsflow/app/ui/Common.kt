@@ -30,10 +30,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.google.zxing.BarcodeFormat
-import com.google.zxing.EncodeHintType
-import com.google.zxing.MultiFormatWriter
-import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
+import ru.dnsflow.app.data.CodeEncoding
 import ru.dnsflow.app.data.LookupStatus
 import ru.dnsflow.app.data.Product
 import java.text.SimpleDateFormat
@@ -43,6 +40,8 @@ import java.util.Locale
 val Orange = Color(0xFFFC8507)
 val ProblemRed = Color(0xFFD32F2F)
 val OkGreen = Color(0xFF2E7D32)
+/** "Честный знак" marking code: badges and texts. */
+val MarkBlue = Color(0xFF1565C0)
 
 @Composable
 fun AppTheme(content: @Composable () -> Unit) {
@@ -65,13 +64,7 @@ fun formatScanTime(ms: Long): String = scanFmt.format(Date(ms))
 
 /** Renders [text] as the barcode [format], the way it was read from the label. */
 fun renderCode(text: String, format: String, width: Int, height: Int): Bitmap? {
-    val fmt = runCatching { BarcodeFormat.valueOf(format) }.getOrDefault(BarcodeFormat.CODE_128)
-    val is2d = fmt in setOf(BarcodeFormat.QR_CODE, BarcodeFormat.DATA_MATRIX, BarcodeFormat.AZTEC, BarcodeFormat.PDF_417)
-    val hints = mutableMapOf<EncodeHintType, Any>(EncodeHintType.MARGIN to if (is2d) 2 else 10)
-    if (fmt == BarcodeFormat.QR_CODE) hints[EncodeHintType.ERROR_CORRECTION] = ErrorCorrectionLevel.M
-    val matrix = runCatching { MultiFormatWriter().encode(text, fmt, width, height, hints) }
-        .recoverCatching { MultiFormatWriter().encode(text, BarcodeFormat.CODE_128, width, height, hints) }
-        .getOrNull() ?: return null
+    val matrix = CodeEncoding.encode(text, format, width, height) ?: return null
     val w = matrix.width
     val h = matrix.height
     val pixels = IntArray(w * h)
@@ -83,8 +76,10 @@ fun renderCode(text: String, format: String, width: Int, height: Int): Bitmap? {
 
 @Composable
 fun CodeImage(text: String, format: String, modifier: Modifier = Modifier) {
-    val is2d = format in setOf("QR_CODE", "DATA_MATRIX", "AZTEC")
-    val bmp = remember(text, format) { if (is2d) renderCode(text, format, 900, 900) else renderCode(text, format, 1200, 400) }
+    val bmp = remember(text, format) {
+        if (CodeEncoding.is2d(format)) renderCode(text, format, CodeEncoding.SIZE_2D, CodeEncoding.SIZE_2D)
+        else renderCode(text, format, CodeEncoding.WIDTH_1D, CodeEncoding.HEIGHT_1D)
+    }
     Box(modifier.background(Color.White).padding(8.dp), contentAlignment = Alignment.Center) {
         if (bmp != null) {
             Image(

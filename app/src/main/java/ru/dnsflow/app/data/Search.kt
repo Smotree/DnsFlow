@@ -30,13 +30,15 @@ class SearchQuery private constructor(val text: String) {
 object Search {
     /** How an acceptance date is typed when searching: "28.11" or "28.11.2026". */
     private const val DATE_PATTERN = "dd.MM.yyyy"
+    /** Shortest piece of a marking serial number that is searched for. */
+    private const val MIN_SERIAL_QUERY = 6
 
     fun matches(place: Place, product: Product?, query: String): Boolean = matches(place, product, SearchQuery.of(query))
 
     /**
      * Digits match the cargo-place number (any part of it, e.g. the last digits), the place's
-     * position "№", an EAN (box or separate pieces) or the DNS product code; words match the
-     * product name or the problem note.
+     * position "№", an EAN (box or separate pieces) or the DNS product code (a marking code holds
+     * the same EAN); words match the product name, the problem note or the marking serial number.
      */
     fun matches(place: Place, product: Product?, query: SearchQuery): Boolean {
         if (query.isBlank) return true
@@ -47,7 +49,18 @@ object Search {
                 product?.code?.contains(d) == true
         }
         return product?.name?.let { SearchQuery.normalize(it).contains(query.text) } == true ||
-            SearchQuery.normalize(place.problemNote).contains(query.text)
+            SearchQuery.normalize(place.problemNote).contains(query.text) ||
+            matchesSerial(place, query)
+    }
+
+    /**
+     * The marking serial number, typed off the box or copied: it is random letters and digits,
+     * so only a long enough piece of it counts, or every short query would find something.
+     */
+    private fun matchesSerial(place: Place, query: SearchQuery): Boolean {
+        if (query.text.length < MIN_SERIAL_QUERY) return false
+        val serial = place.markCode?.let(Marking::parse)?.serial ?: return false
+        return SearchQuery.normalize(serial).contains(query.text)
     }
 
     /** An acceptance by its own title or the day it was started. */

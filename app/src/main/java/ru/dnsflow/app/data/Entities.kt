@@ -70,10 +70,20 @@ data class Place(
     @ColumnInfo(defaultValue = "0") val partAt: Long = 0,
     @ColumnInfo(defaultValue = "0") val piecesAt: Long = 0,
     @ColumnInfo(defaultValue = "0") val deletedAt: Long = 0,
+    /**
+     * "Честный знак" marking code of the product in the box, exactly as read (see [Marking]);
+     * null when the product is not marked or the code was not scanned.
+     */
+    val markCode: String? = null,
+    /** When [markCode] was last edited; [MARK_UNKNOWN] in places from phones before 2.6. */
+    @ColumnInfo(defaultValue = "0") val markAt: Long = 0,
     /** Unused: reading the label text was tried and removed (not reliable on all labels); kept so the schema stays. */
     @ColumnInfo(defaultValue = "''") val sender: String = "",
     @ColumnInfo(defaultValue = "''") val recipient: String = "",
 )
+
+/** [Place.markAt] of a place from a phone that does not know about marking codes (before 2.6). */
+const val MARK_UNKNOWN = -1L
 
 enum class LookupStatus { PENDING, FOUND, NOT_FOUND, ERROR }
 

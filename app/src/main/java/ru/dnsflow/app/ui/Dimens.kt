@@ -23,6 +23,11 @@ object Dimens {
     val IconSize = 20.dp
     /** Tallest a help dialog gets before it scrolls. */
     val HelpMaxHeight = 480.dp
+    /** Empty band between two codes on the review screen, so the 1C scanner reads only the one aimed at. */
+    val CodeGap = 120.dp
+    /** Width share of a 2D code (place QR, marking) when a second code is shown below it. */
+    const val TWO_CODES_2D_FRACTION = 0.55f
+
     /** Number between the − and + buttons of a stepper. */
     val StepperValueWidth = 32.dp
     /** Rows of the "jump to place" list. */
@@ -48,4 +53,7 @@ object Surfaces {
     val Hint = Color(0xFFFFF8E1)
     val HintAccent = Color(0xFFF9A825)
     val GroupHeader = Color(0xFF616161)
+    /** Scanning step "marking code". */
+    val MarkStep = Color(0xFF4527A0)
+    val PhotoButton = Color(0xFF455A64)
 }

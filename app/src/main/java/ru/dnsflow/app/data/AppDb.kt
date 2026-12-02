@@ -59,6 +59,12 @@ interface AppDao {
     @Query("SELECT * FROM places WHERE sessionId = :sid AND raw = :raw LIMIT 1")
     suspend fun findPlace(sid: Long, raw: String): Place?
     @Query("SELECT COALESCE(MAX(position), 0) FROM places WHERE sessionId = :sid AND deleted = 0") suspend fun maxPosition(sid: Long): Int
+    /** The place in this acceptance that already holds this marking code (codes are unique per unit). */
+    @Query("SELECT * FROM places WHERE sessionId = :sid AND markCode = :code AND deleted = 0 LIMIT 1")
+    suspend fun placeWithMark(sid: Long, code: String): Place?
+    /** EANs of products seen with a marking code: places with these EANs need one too. */
+    @Query("SELECT DISTINCT ean FROM places WHERE markCode IS NOT NULL AND ean IS NOT NULL AND deleted = 0")
+    fun markedEans(): Flow<List<String>>
     @Query("SELECT * FROM places WHERE deleted = 0 ORDER BY sessionId, position") suspend fun allPlaces(): List<Place>
     /** Every place of every acceptance: searching the history by a cargo-place number or product. */
     @Query("SELECT * FROM places WHERE deleted = 0 ORDER BY sessionId, position") fun allPlacesFlow(): Flow<List<Place>>
@@ -92,7 +98,7 @@ interface AppDao {
     suspend fun markFailedPending()
 }
 
-@Database(entities = [Session::class, Place::class, Product::class], version = 8, exportSchema = false)
+@Database(entities = [Session::class, Place::class, Product::class], version = 9, exportSchema = false)
 abstract class AppDb : RoomDatabase() {
     abstract fun dao(): AppDao
 
@@ -100,7 +106,7 @@ abstract class AppDb : RoomDatabase() {
         const val NAME = "dnsflow.db"
 
         fun open(context: Context): AppDb =
-            Room.databaseBuilder(context, AppDb::class.java, NAME).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8).build()
+            Room.databaseBuilder(context, AppDb::class.java, NAME).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9).build()
 
         private val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -153,6 +159,14 @@ abstract class AppDb : RoomDatabase() {
                     db.execSQL("ALTER TABLE places ADD COLUMN $c INTEGER NOT NULL DEFAULT 0")
                     db.execSQL("UPDATE places SET $c = updatedAt")
                 }
+            }
+        }
+
+        private val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE places ADD COLUMN markCode TEXT")
+                db.execSQL("ALTER TABLE places ADD COLUMN markAt INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE places SET markAt = updatedAt")
             }
         }
     }
