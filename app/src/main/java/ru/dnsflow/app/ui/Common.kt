@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -108,7 +109,10 @@ fun ProductLine(ean: String?, product: Product?, modifier: Modifier = Modifier, 
     Column(modifier) {
         // DNS product code first: it is what gets checked in 1C.
         if (product?.code != null) {
-            Text("Код товара ${product.code}", fontSize = if (large) 26.sp else 17.sp, fontWeight = FontWeight.Bold)
+            CopyableText(
+                "Код товара ${product.code}", value = product.code, what = "код товара",
+                style = TextStyle(fontSize = if (large) 26.sp else 17.sp, fontWeight = FontWeight.Bold),
+            )
         }
         when (product?.status) {
             LookupStatus.FOUND -> product.name?.let { Text(it, fontSize = if (large) 17.sp else 14.sp, maxLines = 2) }
@@ -120,7 +124,7 @@ fun ProductLine(ean: String?, product: Product?, modifier: Modifier = Modifier, 
                 Text("Ищем код на сайте…", fontSize = 13.sp, color = Color.Gray)
             }
         }
-        Text("EAN $ean", fontSize = 12.sp, color = Color.Gray)
+        CopyableText("EAN $ean", value = ean, what = "EAN", style = TextStyle(fontSize = 12.sp, color = Color.Gray))
     }
 }
 
