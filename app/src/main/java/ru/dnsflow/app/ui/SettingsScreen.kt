@@ -148,7 +148,7 @@ fun SettingsScreen(onBack: () -> Unit) {
             ) { Text("Проверить обновления") }
             var showNews by remember { mutableStateOf(false) }
             TextButton(onClick = { showNews = true }, modifier = Modifier.fillMaxWidth()) { Text("Что нового в последних версиях") }
-            if (showNews) WhatsNewSheet(WhatsNew.ENTRIES.take(1)) { showNews = false }
+            if (showNews) WhatsNewSheet(WhatsNew.ENTRIES.take(2)) { showNews = false }
             UpdateCard()
 
             HorizontalDivider(Modifier.padding(vertical = 8.dp))

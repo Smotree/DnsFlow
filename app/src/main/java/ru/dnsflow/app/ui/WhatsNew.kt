@@ -56,8 +56,8 @@ object WhatsNew {
         Entry(
             20, "2.9",
             listOf(
-                Item("«Честный знак»", "Квадратный код маркировки сканируйте после EAN — для 1С он покажется вместо EAN."),
-                Item("Комментарий к месту", "Отдельно от проблемы, например «локальный код 1234567»."),
+                Item("Маркировка «Честный знак»", "После EAN наведите камеру на квадратный код маркировки — он привяжется к месту. Для 1С покажется вместо EAN."),
+                Item("Комментарий к месту", "Нажмите на место в списке. Отдельно от проблемы, например «локальный код 1234567»."),
                 Item("Копирование", "Нажмите на код товара или EAN — он скопируется."),
             ),
         ),
@@ -115,10 +115,9 @@ fun WhatsNewSheet(entries: List<WhatsNew.Entry>, onDismiss: () -> Unit) {
         ) {
             Text("Обновление ${entries.first().version}", fontSize = 26.sp, fontWeight = FontWeight.Bold)
             Text("Что изменилось в работе", fontSize = TextSizes.Body, color = Color.Gray)
-            entries.forEachIndexed { i, e ->
-                if (i > 0) Text("Ещё из ${e.version}", fontSize = TextSizes.Small, fontWeight = FontWeight.Bold, color = Surfaces.GroupHeader, modifier = Modifier.padding(top = Dimens.Gap))
-                e.items.forEach { NewsItem(it) }
-            }
+            // One list: a worker skipping versions needs what changed, not which version did it.
+            // Oldest first, so a bigger feature (marking) is not buried under small ones.
+            entries.reversed().flatMap { it.items }.forEach { NewsItem(it) }
             Button(
                 onClick = onDismiss,
                 modifier = Modifier.fillMaxWidth().padding(top = Dimens.Gap).height(Dimens.MainButtonHeight),
