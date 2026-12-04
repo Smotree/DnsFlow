@@ -4,6 +4,7 @@
 #   scripts/release.sh "Что нового: …"
 # Needs: versionName bumped in app/build.gradle.kts, signing/keystore.properties, gh logged in.
 set -euo pipefail
+export LC_ALL=C.UTF-8 # grep -P needs a UTF-8 locale (Git Bash on Windows has none by default)
 cd "$(dirname "$0")/.."
 
 notes="${1:?usage: scripts/release.sh \"release notes\"}"
