@@ -18,6 +18,7 @@ import ru.dnsflow.app.recover.RecoverScreen
 import ru.dnsflow.app.ui.AppTheme
 import ru.dnsflow.app.ui.HistoryScreen
 import ru.dnsflow.app.ui.HomeScreen
+import ru.dnsflow.app.ui.WhatsNewOnUpdate
 import ru.dnsflow.app.ui.JoinScreen
 import ru.dnsflow.app.data.ProblemFilter
 import ru.dnsflow.app.ui.PROBLEMS_LATEST
@@ -38,6 +39,7 @@ class MainActivity : ComponentActivity() {
                 val back: () -> Unit = { nav.popBackStack() }
                 NavHost(nav, startDestination = "home") {
                     composable("home") {
+                        WhatsNewOnUpdate()
                         HomeScreen(
                             openReceive = { id -> nav.navigate("receive/$id") },
                             openReview = { id -> nav.navigate("review/$id") },

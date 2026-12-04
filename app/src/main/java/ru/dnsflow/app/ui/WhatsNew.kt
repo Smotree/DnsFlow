@@ -1,0 +1,147 @@
+package ru.dnsflow.app.ui
+
+import android.content.Context
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import ru.dnsflow.app.App
+import ru.dnsflow.app.BuildConfig
+
+/**
+ * "Что нового" after an update: only what a worker has to know to keep working (a button moved,
+ * a new step while scanning), not the fixes. Shown once per update on the first start; a fresh
+ * install shows nothing. Add an [WhatsNew.Entry] with every release that changes how the app is used.
+ */
+object WhatsNew {
+    /** One change: a short headline and, if needed, one line on what to do. */
+    data class Item(val title: String, val detail: String? = null)
+    data class Entry(val versionCode: Int, val version: String, val items: List<Item>)
+
+    /** Newest first. */
+    val ENTRIES = listOf(
+        Entry(
+            21, "2.10",
+            listOf(
+                Item("Новое окно места", "Нажмите на место в списке — окно выезжает снизу. Проблема — кнопкой «Отметить проблему»."),
+                Item("Части — по одной", "На экране кодов для 1С кнопка «Далее: часть 2 из 4» показывает следующую часть."),
+            ),
+        ),
+        Entry(
+            20, "2.9",
+            listOf(
+                Item("«Честный знак»", "Квадратный код маркировки сканируйте после EAN — для 1С он покажется вместо EAN."),
+                Item("Комментарий к месту", "Отдельно от проблемы, например «локальный код 1234567»."),
+                Item("Копирование", "Нажмите на код товара или EAN — он скопируется."),
+            ),
+        ),
+    )
+
+    /** Entries newer than what this phone has seen; empty on a fresh install. */
+    fun unseen(context: Context): List<Entry> {
+        val prefs = App.instance.prefs
+        val current = BuildConfig.VERSION_CODE
+        val seen = prefs.whatsNewSeen
+        if (seen >= current) return emptyList()
+        if (seen == 0) {
+            val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            // Installed just now, not updated: nothing is "new" yet.
+            if (info.firstInstallTime == info.lastUpdateTime) {
+                prefs.whatsNewSeen = current
+                return emptyList()
+            }
+        }
+        return ENTRIES.filter { it.versionCode in (seen + 1)..current }.take(MAX_SHOWN)
+    }
+
+    /** Older versions than this many are not worth reading after a long pause. */
+    private const val MAX_SHOWN = 2
+}
+
+/** Shows [WhatsNew] once after an update; "Понятно" or closing marks it read. */
+@Composable
+fun WhatsNewOnUpdate() {
+    val context = LocalContext.current
+    var entries by remember { mutableStateOf(WhatsNew.unseen(context)) }
+    if (entries.isEmpty()) return
+    WhatsNewSheet(entries) {
+        App.instance.prefs.whatsNewSeen = BuildConfig.VERSION_CODE
+        entries = emptyList()
+    }
+}
+
+/** Full-width panel from the bottom: the version big, each change as a headline and one line. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun WhatsNewSheet(entries: List<WhatsNew.Entry>, onDismiss: () -> Unit) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(horizontal = SheetSide)
+                .padding(bottom = SheetSide),
+            verticalArrangement = Arrangement.spacedBy(Dimens.Gap),
+        ) {
+            Text("Обновление ${entries.first().version}", fontSize = 26.sp, fontWeight = FontWeight.Bold)
+            Text("Что изменилось в работе", fontSize = TextSizes.Body, color = Color.Gray)
+            entries.forEachIndexed { i, e ->
+                if (i > 0) Text("Ещё из ${e.version}", fontSize = TextSizes.Small, fontWeight = FontWeight.Bold, color = Surfaces.GroupHeader, modifier = Modifier.padding(top = Dimens.Gap))
+                e.items.forEach { NewsItem(it) }
+            }
+            Button(
+                onClick = onDismiss,
+                modifier = Modifier.fillMaxWidth().padding(top = Dimens.Gap).height(Dimens.MainButtonHeight),
+            ) { Text("Понятно", fontSize = TextSizes.Title) }
+        }
+    }
+}
+
+@Composable
+private fun NewsItem(item: WhatsNew.Item) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(Surfaces.Hint, RoundedCornerShape(Dimens.CommentCorner))
+            .padding(Dimens.CardPadding),
+        horizontalArrangement = Arrangement.spacedBy(Dimens.CardPadding),
+    ) {
+        Box(Modifier.padding(top = 6.dp).size(10.dp).background(Orange, CircleShape))
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(item.title, fontSize = TextSizes.Title, fontWeight = FontWeight.Bold)
+            item.detail?.let { Text(it, fontSize = TextSizes.Body, color = Color.DarkGray) }
+        }
+    }
+}
+
+private val SheetSide = 16.dp

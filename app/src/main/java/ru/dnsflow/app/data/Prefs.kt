@@ -47,6 +47,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("lookupRecheckedV18", false)
         set(v) = sp.edit { putBoolean("lookupRecheckedV18", v) }
 
+    /** versionCode whose "Что нового" was read; 0 = never shown. */
+    var whatsNewSeen: Int
+        get() = sp.getInt("whatsNewSeen", 0)
+        set(v) = sp.edit { putInt("whatsNewSeen", v) }
+
     /** Max screen brightness while showing codes for the 1C scanner. */
     var reviewBrightness: Boolean
         get() = sp.getBoolean("reviewBrightness", true)

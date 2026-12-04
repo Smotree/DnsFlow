@@ -146,6 +146,9 @@ fun SettingsScreen(onBack: () -> Unit) {
                 onClick = { scope.launch { Updater.check(context, force = true) } },
                 modifier = Modifier.fillMaxWidth(),
             ) { Text("Проверить обновления") }
+            var showNews by remember { mutableStateOf(false) }
+            TextButton(onClick = { showNews = true }, modifier = Modifier.fillMaxWidth()) { Text("Что нового в последних версиях") }
+            if (showNews) WhatsNewSheet(WhatsNew.ENTRIES.take(1)) { showNews = false }
             UpdateCard()
 
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
