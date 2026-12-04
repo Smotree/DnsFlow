@@ -1,5 +1,6 @@
 package ru.dnsflow.app.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import ru.dnsflow.app.data.Marking
@@ -99,7 +100,14 @@ fun ReceiveScreen(
     // Products seen with a marking code: their boxes are asked for one too.
     val markedEans by remember { app.dao.markedEans() }.collectAsState(initial = emptyList())
     val markedSet = remember(markedEans) { markedEans.toSet() }
+    // The camera sees a QR that does not decode: a damaged label, recovered from its big number.
+    var unreadable by remember { mutableStateOf(false) }
     val withPermissions = rememberSyncPermissions()
+    val undo = rememberUndoBar()
+    // Search over the list; while it is open the camera rests and Back closes the search.
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    BackHandler(enabled = searching) { searching = false; query = "" }
     ResumeSync(sessionId)
     val awaitingPlace = places.firstOrNull { it.id == awaitingEanFor }
     val markPlace = places.firstOrNull { it.id == awaitingMarkFor }
@@ -154,8 +162,11 @@ fun ReceiveScreen(
     fun handlePlace(raw: String, format: String) {
         // Scanning the next cargo place instead of an EAN skips the EAN of the previous one.
         val skipped = awaitingPlace?.takeIf { !pieceEan }?.let { Codes.parsePlace(it.raw).number }
+        val waitingFor = awaitingEanFor
+        val wasPiece = pieceEan
         repeatOf = null
         pieceEan = false
+        unreadable = false
         scope.launch {
             when (val r = Repo.addPlace(sessionId, raw, format)) {
                 is Repo.AddResult.Added -> {
@@ -174,11 +185,20 @@ fun ReceiveScreen(
                         info("${before}✓ Место $n принято (№${r.place.position})")
                     }
                 }
-                is Repo.AddResult.Duplicate -> {
-                    val who = r.place.scannedBy.takeIf { it.isNotBlank() }?.let { ", отсканировал «$it»" } ?: ""
-                    awaitingEanFor = null
-                    repeatOf = r.place
-                    error("Место ${Codes.parsePlace(raw).number} уже есть (№${r.place.position}$who)")
+                // The label of the place whose EAN or marking we wait for, caught again while aiming: keep waiting.
+                is Repo.AddResult.Duplicate -> when (r.place.id) {
+                    waitingFor -> {
+                        pieceEan = wasPiece
+                        info("Это то же место ${Codes.parsePlace(raw).number} — сканируйте EAN товара")
+                    }
+                    awaitingMarkFor -> info("Это то же место ${Codes.parsePlace(raw).number} — сканируйте код маркировки")
+                    else -> {
+                        val who = r.place.scannedBy.takeIf { it.isNotBlank() }?.let { ", отсканировал «$it»" } ?: ""
+                        awaitingEanFor = null
+                        awaitingMarkFor = null
+                        repeatOf = r.place
+                        error("Место ${Codes.parsePlace(raw).number} уже есть (№${r.place.position}$who)")
+                    }
                 }
             }
         }
@@ -239,6 +259,7 @@ fun ReceiveScreen(
     var menu by remember { mutableStateOf(false) }
     val problems = places.count { it.problem && !it.problemResolved }
 
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().background(Color(0xFFF4F4F4))) {
         // Top bar: what this is and how far along; rarely needed actions live in the menu.
         Row(
@@ -249,7 +270,7 @@ fun ReceiveScreen(
             Column(Modifier.weight(1f)) {
                 Text(session?.title ?: "", color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1)
                 Text(
-                    "${places.size} мест" + (if (problems > 0) "  ·  проблем: $problems" else ""),
+                    placesCount(places.size) + (if (problems > 0) "  ·  проблем: $problems" else ""),
                     color = Color.White, fontSize = 13.sp,
                 )
             }
@@ -268,6 +289,7 @@ fun ReceiveScreen(
                             askEan = !askEan
                             app.prefs.askEan = askEan
                             if (!askEan) { awaitingEanFor = null; awaitingMarkFor = null }
+                            info(modeText(askEan))
                         },
                     )
                 }
@@ -275,24 +297,32 @@ fun ReceiveScreen(
         }
         SyncBanner(sessionId) { showShare = true }
 
-        Box(Modifier.fillMaxWidth().height(250.dp)) {
+        Box(Modifier.fillMaxWidth().height(if (searching) 120.dp else 250.dp)) {
             ScannerView(
                 modifier = Modifier.fillMaxSize(),
-                paused = selected != null || confirmFinish || showShare || problemFor != null || commentFor != null,
+                paused = selected != null || confirmFinish || showShare || problemFor != null || commentFor != null || searching,
                 torch = torch,
                 pick = { codes ->
                     codes.firstOrNull { Sync.isInvite(it.first) }
                         ?: Codes.pick(codes, waitingForEan = awaitingEanFor != null, waitingForMark = awaitingMarkFor != null)
                 },
+                // Only while waiting for a cargo place: product boxes carry other QRs of their own.
+                onUnreadableQr = if (awaitingEanFor == null && awaitingMarkFor == null && repeatOf == null) ({
+                    unreadable = true
+                    error("QR этикетки не читается — похоже, он повреждён. Нажмите красную кнопку ниже: место восстановится по крупному номеру")
+                }) else null,
                 onCode = { raw, format -> handleCode(raw, format) },
             )
-            // Camera controls right on the picture: light and the scanning mode.
-            Row(Modifier.align(Alignment.TopEnd).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            // Camera controls on the picture, far apart: the mode on the left, the light on the right.
+            Box(Modifier.align(Alignment.TopStart).padding(8.dp)) {
                 CameraChip(if (askEan) "место + EAN" else "только места", active = !askEan) {
                     askEan = !askEan
                     app.prefs.askEan = askEan
                     if (!askEan) { awaitingEanFor = null; awaitingMarkFor = null }
+                    info(modeText(askEan))
                 }
+            }
+            Box(Modifier.align(Alignment.TopEnd).padding(8.dp)) {
                 CameraChip(if (torch) "свет вкл" else "свет", active = torch) { torch = !torch }
             }
         }
@@ -368,6 +398,12 @@ fun ReceiveScreen(
                     onComment = { commentFor = awaitingPlace },
                     onPhoto = { takePhoto(awaitingPlace!!.id) },
                 )
+            } else if (repeatOf == null && unreadable) {
+                Button(
+                    onClick = { unreadable = false; openDamaged() },
+                    colors = ButtonDefaults.buttonColors(containerColor = ProblemRed),
+                    modifier = Modifier.fillMaxWidth().height(Dimens.MainButtonHeight),
+                ) { Text("Этикетка повреждена — восстановить по номеру", fontSize = TextSizes.Body) }
             } else if (repeatOf == null) {
                 OutlinedButton(onClick = openDamaged, modifier = Modifier.fillMaxWidth()) {
                     Text("QR не читается — этикетка повреждена", color = Color.White)
@@ -375,8 +411,6 @@ fun ReceiveScreen(
             }
         }
 
-        var searching by rememberSaveable { mutableStateOf(false) }
-        var query by rememberSaveable { mutableStateOf("") }
         val shown = remember(places, productMap, query) {
             val q = SearchQuery.of(query)
             places.asReversed().filter { Search.matches(it, productMap[it.ean], q) }
@@ -411,6 +445,8 @@ fun ReceiveScreen(
             modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp).height(56.dp),
         ) { Text("Готово — показать коды для 1С", fontSize = 17.sp) }
     }
+    UndoBarHost(undo, Modifier.align(Alignment.BottomCenter).padding(bottom = 80.dp))
+    }
 
     selected?.let { p ->
         PlaceActionsDialog(
@@ -418,16 +454,16 @@ fun ReceiveScreen(
             onDismiss = { selected = null },
             onScanEan = { awaitingMarkFor = null; awaitingEanFor = p.id; pieceEan = false; info("Сканируйте EAN для места ${Codes.parsePlace(p.raw).number}"); selected = null },
             onScanPieceEan = { awaitingMarkFor = null; awaitingEanFor = p.id; pieceEan = true; info("Сканируйте EAN отдельной части"); selected = null },
-            onRemoveEan = { scope.launch { Repo.attachEan(p.id, null, null) }; selected = null },
+            onRemoveEan = { selected = null; removeEanWithUndo(p, undo) },
             onScanMark = { askMark(p.id); info("Сканируйте код маркировки для места ${Codes.parsePlace(p.raw).number}"); selected = null },
-            onRemoveMark = { scope.launch { Repo.removeMark(p.id) }; selected = null },
+            onRemoveMark = { selected = null; removeMarkWithUndo(p, undo) },
             onProblem = { flag, note -> scope.launch { Repo.setProblem(p.id, flag, note) }; selected = null },
             onComment = { text -> scope.launch { Repo.setComment(p.id, text) } },
             onDelete = {
-                scope.launch { Repo.deletePlace(p.id) }
                 if (awaitingEanFor == p.id) awaitingEanFor = null
                 if (awaitingMarkFor == p.id) awaitingMarkFor = null
                 selected = null
+                deleteWithUndo(p, undo)
             },
         )
     }
@@ -485,6 +521,10 @@ private fun StepActions(onSkip: () -> Unit, onProblem: () -> Unit, onComment: ()
         }
     }
 }
+
+/** What the scan-mode switch just did, said on the step panel. */
+private fun modeText(askEan: Boolean) =
+    if (askEan) "Режим: место + EAN — после места спросим EAN товара" else "Режим: только места — EAN не спрашивается"
 
 @Composable
 private fun StepButton(text: String, color: Color, onClick: () -> Unit, modifier: Modifier) {

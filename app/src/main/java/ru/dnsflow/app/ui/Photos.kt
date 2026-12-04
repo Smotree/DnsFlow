@@ -1,5 +1,7 @@
 package ru.dnsflow.app.ui
 
+import ru.dnsflow.app.data.Codes
+import androidx.compose.runtime.saveable.rememberSaveable
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -71,7 +73,10 @@ import ru.dnsflow.app.data.Repo
 import java.io.File
 import java.util.UUID
 
-/** Optional photos of a problem place (crushed box, opened pack). Stored on this phone only. */
+/**
+ * Optional photos of a problem place (crushed box, opened pack). In a shared acceptance they also
+ * go to the colleague's phone in the background (see sync/PhotoSync); deleting one is local.
+ */
 object Photos {
     fun dir(context: Context) = File(context.filesDir, "photos").apply { mkdirs() }
     fun file(context: Context, name: String) = File(dir(context), name)
@@ -115,28 +120,55 @@ object Photos {
     }
 }
 
-/** Opens the phone's camera for a place's photo; returns the function that starts it. */
+/**
+ * Opens the phone's camera for a place's photo; returns the function that starts it.
+ * The place and the shot's file survive Android closing the app while the camera is open
+ * (cheap phones do), and every outcome is said out loud: added, not taken, no camera.
+ */
 @Composable
 fun rememberPhotoTaker(onSaved: (placeId: Long) -> Unit = {}): (placeId: Long) -> Unit {
     val context = LocalContext.current
-    var pending by remember { mutableStateOf<Long?>(null) }
-    val capture = remember { File(File(context.cacheDir, "capture").apply { mkdirs() }, "photo.jpg") }
+    var pending by rememberSaveable { mutableStateOf<Long?>(null) }
+    var shot by rememberSaveable { mutableStateOf<String?>(null) }
+    val dir = remember { File(context.cacheDir, "capture").apply { mkdirs() } }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-        val placeId = pending ?: return@rememberLauncherForActivityResult
+        val placeId = pending
+        val file = shot?.let { File(dir, it) }
         pending = null
-        if (!ok) return@rememberLauncherForActivityResult
+        shot = null
+        if (placeId == null || file == null) return@rememberLauncherForActivityResult
+        if (!ok) {
+            file.delete()
+            toast(context, "Фото не сделано")
+            return@rememberLauncherForActivityResult
+        }
         App.instance.scope.launch {
-            val name = withContext(Dispatchers.IO) { Photos.saveScaled(context, capture) } ?: return@launch
+            val name = withContext(Dispatchers.IO) { Photos.saveScaled(context, file).also { file.delete() } }
+            if (name == null) {
+                toast(context, "Не удалось сохранить фото")
+                return@launch
+            }
             Repo.addPhoto(placeId, name)
+            val number = App.instance.dao.place(placeId)?.let { Codes.parsePlace(it.raw).number }
+            toast(context, if (number != null) "Фото добавлено к месту $number" else "Фото добавлено")
             onSaved(placeId)
         }
     }
     return { placeId ->
+        val name = "photo-${System.currentTimeMillis()}.jpg"
         pending = placeId
-        val uri: Uri = FileProvider.getUriForFile(context, context.packageName + ".files", capture)
-        runCatching { launcher.launch(uri) }
+        shot = name
+        val uri: Uri = FileProvider.getUriForFile(context, context.packageName + ".files", File(dir, name))
+        runCatching { launcher.launch(uri) }.onFailure {
+            pending = null
+            shot = null
+            toast(context, "Не найдено приложение камеры")
+        }
     }
 }
+
+private fun toast(context: android.content.Context, text: String) =
+    android.widget.Toast.makeText(context.applicationContext, text, android.widget.Toast.LENGTH_SHORT).show()
 
 /** Thumbnails of a place's photos with "add photo"; tap a photo to open it. */
 @Composable

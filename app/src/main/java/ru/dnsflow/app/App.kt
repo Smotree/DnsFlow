@@ -4,6 +4,7 @@ import android.app.Application
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import ru.dnsflow.app.data.AppDao
 import ru.dnsflow.app.data.AppDb
 import ru.dnsflow.app.data.Prefs
@@ -28,11 +29,13 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        CrashReporter.install(this)
         db = AppDb.open(this)
         prefs = Prefs(this)
         hints = HintStore(prefs)
         lookup = DnsLookup(this)
         lookup.start()
+        scope.launch { CrashReporter.sendPending(this@App) }
     }
 
     companion object {

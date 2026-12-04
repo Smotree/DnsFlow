@@ -91,6 +91,10 @@ object Export {
         if (!String(header).startsWith("SQLite format 3")) return@withContext false
         App.instance.db.close()
         val dbFile = context.getDatabasePath(AppDb.NAME)
+        // Today's data stays on the phone in case the wrong file was picked.
+        if (dbFile.exists()) {
+            dbFile.copyTo(File(File(context.filesDir, "backups").apply { mkdirs() }, "before-restore-${System.currentTimeMillis()}.db"), overwrite = true)
+        }
         File(dbFile.path + "-wal").delete()
         File(dbFile.path + "-shm").delete()
         tmp.copyTo(dbFile, overwrite = true)

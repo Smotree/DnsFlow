@@ -4,11 +4,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -33,8 +36,9 @@ import ru.dnsflow.app.data.Place
 import ru.dnsflow.app.data.Repo
 
 /**
- * Everything that can be done with one place: comment, problem, photos, separate pieces, EAN,
- * marking code, delete.
+ * Everything about one place; the same dialog opens on a tap in every list. [onShowCode], when
+ * given, is the first button. Removing (place, EAN, marking code) acts at once — the caller offers
+ * "Вернуть" ([deleteWithUndo] and the like).
  *
  * Typed text is never lost: a changed comment or problem is saved whatever closes the dialog —
  * "Закрыть", a tap outside, Back or any action button. Before 2.7 only the problem button saved,
@@ -45,6 +49,7 @@ fun PlaceActionsDialog(
     place: Place,
     onDismiss: () -> Unit,
     onScanEan: (() -> Unit)?,
+    onShowCode: (() -> Unit)? = null,
     onScanPieceEan: (() -> Unit)? = null,
     onRemoveEan: () -> Unit,
     /** Wait for this place's marking code (null where the camera is not open). */
@@ -56,7 +61,6 @@ fun PlaceActionsDialog(
 ) {
     var comment by remember { mutableStateOf(place.comment) }
     var note by remember { mutableStateOf(place.problemNote) }
-    var confirmDelete by remember { mutableStateOf(false) }
     val info = Codes.parsePlace(place.raw)
 
     fun saveComment() {
@@ -78,6 +82,11 @@ fun PlaceActionsDialog(
                 Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                onShowCode?.let {
+                    Button(onClick = { keepingDrafts(it) }, modifier = Modifier.fillMaxWidth().height(Dimens.MainButtonHeight)) {
+                        Text("Показать QR и EAN для 1С", fontSize = TextSizes.Body)
+                    }
+                }
                 info.printedAt?.let { Text("Этикетка от $it", fontSize = 13.sp, color = Color.Gray) }
                 Text("Код: ${place.raw}", fontSize = 12.sp, color = Color.Gray)
                 CommentField(comment, { comment = it })
@@ -89,7 +98,7 @@ fun PlaceActionsDialog(
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text(if (place.problem) "Сохранить проблему" else "Пометить проблемным") }
                 if (place.problem) {
-                    OutlinedButton(onClick = { saveComment(); onProblem(false, "") }, modifier = Modifier.fillMaxWidth()) { Text("Снять пометку") }
+                    TextButton(onClick = { saveComment(); onProblem(false, "") }, modifier = Modifier.fillMaxWidth()) { Text("Снять пометку «проблема»") }
                 }
                 // Live copy so photos and pieces changed from this dialog show up right away.
                 val live by remember(place.id) { App.instance.dao.placeFlow(place.id) }.collectAsState(initial = place)
@@ -106,9 +115,6 @@ fun PlaceActionsDialog(
                         Text(if (place.ean == null) "Сканировать EAN" else "Пересканировать EAN")
                     }
                 }
-                if (place.ean != null) {
-                    OutlinedButton(onClick = { keepingDrafts(onRemoveEan) }, modifier = Modifier.fillMaxWidth()) { Text("Отвязать EAN") }
-                }
                 val mark = current.markCode
                 mark?.let(Marking::parse)?.let { Text("Код маркировки: серийный ${it.serial}", fontSize = 13.sp, color = MarkBlue) }
                 if (onScanMark != null) {
@@ -116,13 +122,17 @@ fun PlaceActionsDialog(
                         Text(if (mark == null) "Сканировать код маркировки" else "Пересканировать код маркировки")
                     }
                 }
+                // Rare and destructive: set apart from the buttons above.
+                if (place.ean != null || mark != null || onDelete != null) HorizontalDivider(Modifier.padding(vertical = Dimens.Gap))
+                if (place.ean != null) {
+                    TextButton(onClick = { keepingDrafts(onRemoveEan) }, modifier = Modifier.fillMaxWidth()) { Text("Отвязать EAN ${place.ean}") }
+                }
                 if (mark != null) {
-                    OutlinedButton(onClick = { keepingDrafts(onRemoveMark) }, modifier = Modifier.fillMaxWidth()) { Text("Удалить код маркировки") }
+                    TextButton(onClick = { keepingDrafts(onRemoveMark) }, modifier = Modifier.fillMaxWidth()) { Text("Удалить код маркировки") }
                 }
                 if (onDelete != null) {
-                    TextButton(onClick = { if (confirmDelete) onDelete() else confirmDelete = true }) {
-                        Text(if (confirmDelete) "Точно удалить?" else "Удалить место", color = ProblemRed)
-                    }
+                    // The place goes anyway: only the comment is worth keeping for "Вернуть".
+                    TextButton(onClick = { saveComment(); onDelete() }, modifier = Modifier.fillMaxWidth()) { Text("Удалить место", color = ProblemRed) }
                 }
             }
         },

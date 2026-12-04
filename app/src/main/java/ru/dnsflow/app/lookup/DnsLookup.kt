@@ -52,6 +52,12 @@ class DnsLookup(private val app: App) {
                 app.dao.markFoundPending()
                 app.prefs.lookupRechecked = true
             }
+            // 2.6 also accepts a few cards of one product: search the "not on site" ones once more.
+            if (!app.prefs.notFoundRechecked26) {
+                app.dao.resetFailedProducts()
+                app.dao.markFailedPending()
+                app.prefs.notFoundRechecked26 = true
+            }
             if (app.prefs.autoLookup) app.dao.pendingProducts().forEach { push(it.ean) }
             for (ean in queue) {
                 try {
@@ -198,13 +204,16 @@ class DnsLookup(private val app: App) {
                     val all = (0 until (items?.length() ?: 0)).map { items!!.getJSONObject(it) }
                     val names = all.map { it.optString("name") }.distinct()
                     val codes = all.map { it.optString("code") }.filter { it.isNotBlank() }.distinct()
-                    if (all.isNotEmpty() && names.size == 1 && names[0].isNotBlank() && codes.isNotEmpty()) {
+                    // A search by an exact barcode lists only cards carrying it: one product under a
+                    // few DNS codes, sometimes named differently (Xiaomi G20 Lite = BHR8195EU). More
+                    // than MAX_VARIANTS cards is no longer one product.
+                    if (all.isNotEmpty() && all.size <= MAX_VARIANTS && names.all { it.isNotBlank() } && codes.isNotEmpty()) {
                         app.dao.upsertProduct(
                             Product(
                                 ean = ean,
                                 status = LookupStatus.FOUND,
                                 code = codes.joinToString(" / "),
-                                name = names[0],
+                                name = names.joinToString(" / "),
                                 url = all[0].optString("url"),
                                 updatedAt = now(),
                             )
@@ -262,6 +271,7 @@ class DnsLookup(private val app: App) {
     companion object {
         private const val TAG = "DnsLookup"
         private const val TICK_MS = 250L
+        private const val MAX_VARIANTS = 3
         private const val TIMEOUT_TICKS = 30_000 / TICK_MS.toInt()
 
         /** Pictures, fonts, video: not needed to read the product title and code. */

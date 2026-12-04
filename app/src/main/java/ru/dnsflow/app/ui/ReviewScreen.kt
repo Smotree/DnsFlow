@@ -1,5 +1,7 @@
 package ru.dnsflow.app.ui
 
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.runtime.key
 import android.app.Activity
 import android.view.WindowManager
 import androidx.compose.foundation.background
@@ -12,6 +14,7 @@ import ru.dnsflow.app.ui.help.Hint
 import ru.dnsflow.app.ui.help.HintCard
 import ru.dnsflow.app.ui.help.ScreenHelp
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -74,6 +77,7 @@ fun ReviewScreen(
     part: Int,
     onBack: () -> Unit,
     openProblems: (sessionId: Long) -> Unit,
+    openReceive: (sessionId: Long) -> Unit = {},
 ) {
     val app = App.instance
     val prefs = app.prefs
@@ -113,6 +117,8 @@ fun ReviewScreen(
     }
     val order = frozen.orEmpty()
     var index by rememberSaveable { mutableStateOf(-1) }
+    // "Далее" tapped twice by a shaky hand must not mark the next place as shown unseen.
+    var steppedAt by remember { mutableStateOf(0L) }
     LaunchedEffect(frozen) {
         val list = frozen ?: return@LaunchedEffect
         if (index < 0) {
@@ -182,6 +188,9 @@ fun ReviewScreen(
             if (order.isNotEmpty()) {
                 IconButton(onClick = { jumping = true }) { Icon(Icons.Default.Search, "Перейти к месту", tint = Color.White) }
             }
+            if (scope is ReviewScope.Acceptance) {
+                IconButton(onClick = { openReceive(scope.sessionId) }) { Icon(Icons.Default.Add, "Досканировать место", tint = Color.White) }
+            }
             HelpButton(ScreenHelp.REVIEW)
         }
         if (order.isNotEmpty()) {
@@ -203,6 +212,7 @@ fun ReviewScreen(
             index >= order.size -> Summary(
                 order.mapNotNull { placesById[it.id] }, problemsMode, onBack,
                 openProblems = { openProblems(sessionId ?: ProblemFilter.ALL_ACCEPTANCES) },
+                openReceive = if (scope is ReviewScope.Acceptance) ({ openReceive(scope.sessionId) }) else null,
             ) { index = 0 }
             index >= 0 -> {
                 val place = placesById[order[index].id]
@@ -210,7 +220,8 @@ fun ReviewScreen(
                 if (place == null) {
                     Centered { Text("Место удалено") }
                 } else {
-                    PlaceCodes(
+                    // A fresh scroll for every place: its QR starts at the top again.
+                    key(place.id) { PlaceCodes(
                         place = place,
                         showEan = prefs.reviewShowEan,
                         missingMark = place.markCode == null && place.ean in markedEans,
@@ -218,7 +229,7 @@ fun ReviewScreen(
                         modifier = Modifier.weight(1f),
                         onProblem = { problemFor = place },
                         onComment = { commentFor = place },
-                    )
+                    ) }
                 }
                 Row(
                     Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp),
@@ -227,15 +238,20 @@ fun ReviewScreen(
                     OutlinedButton(
                         onClick = { if (index > 0) index-- },
                         enabled = index > 0,
-                        modifier = Modifier.weight(1f).height(64.dp),
-                    ) { Text("Назад", fontSize = 18.sp) }
+                        // Narrow padding: the word must fit in one line on a small phone.
+                        contentPadding = PaddingValues(horizontal = Dimens.SmallGap),
+                        modifier = Modifier.weight(Dimens.PREV_BUTTON_WEIGHT).height(Dimens.StepButtonHeight),
+                    ) { Text("Предыдущее", fontSize = TextSizes.Body, maxLines = 1, softWrap = false) }
                     Button(
                         onClick = {
+                            val now = System.currentTimeMillis()
+                            if (now - steppedAt < STEP_GUARD_MS || index !in order.indices) return@Button
+                            steppedAt = now
                             val id = order[index].id
                             coroutines.launch { Repo.setVerified(id) }
                             index++
                         },
-                        modifier = Modifier.weight(2f).height(64.dp),
+                        modifier = Modifier.weight(Dimens.NEXT_BUTTON_WEIGHT).height(Dimens.StepButtonHeight),
                     ) { Text(if (index == order.size - 1) "Готово" else "Далее", fontSize = 20.sp) }
                 }
             }
@@ -243,8 +259,18 @@ fun ReviewScreen(
     }
 }
 
+/** "Далее" ignores a second tap this soon after the first, so one place is never skipped. */
+private const val STEP_GUARD_MS = 500L
+
 @Composable
-private fun Summary(places: List<Place>, problemsMode: Boolean, onBack: () -> Unit, openProblems: () -> Unit, restart: () -> Unit) {
+private fun Summary(
+    places: List<Place>,
+    problemsMode: Boolean,
+    onBack: () -> Unit,
+    openProblems: () -> Unit,
+    openReceive: (() -> Unit)?,
+    restart: () -> Unit,
+) {
     val problems = places.count { it.problem && !it.problemResolved }
     Column(
         Modifier.fillMaxWidth().padding(24.dp),
@@ -262,6 +288,7 @@ private fun Summary(places: List<Place>, problemsMode: Boolean, onBack: () -> Un
             ) { Text("Открыть проблемные") }
         }
         OutlinedButton(onClick = restart, modifier = Modifier.fillMaxWidth().height(56.dp)) { Text("Показать сначала") }
+        openReceive?.let { OutlinedButton(onClick = it, modifier = Modifier.fillMaxWidth().height(56.dp)) { Text("Досканировать забытое место") } }
         OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth().height(56.dp)) { Text("Выход") }
     }
 }

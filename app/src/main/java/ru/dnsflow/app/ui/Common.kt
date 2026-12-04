@@ -1,5 +1,6 @@
 package ru.dnsflow.app.ui
 
+import androidx.compose.foundation.layout.heightIn
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -116,8 +117,9 @@ fun ProductLine(ean: String?, product: Product?, modifier: Modifier = Modifier, 
         }
         when (product?.status) {
             LookupStatus.FOUND -> product.name?.let { Text(it, fontSize = if (large) 17.sp else 14.sp, maxLines = 2) }
-            LookupStatus.NOT_FOUND -> Text("Не найден на сайте", fontSize = 13.sp, color = ProblemRed)
-            LookupStatus.ERROR -> Text("Ошибка поиска, повторим позже", fontSize = 13.sp, color = ProblemRed)
+            // Not a problem with the box: the site just lacks this barcode, 1C still knows it.
+            LookupStatus.NOT_FOUND -> Text("Нет на сайте DNS — 1С найдёт по штрихкоду", fontSize = 13.sp, color = Color.Gray)
+            LookupStatus.ERROR -> Text("Нет связи с сайтом, повторим позже", fontSize = 13.sp, color = Color.Gray)
             LookupStatus.PENDING, null -> Row(verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 2.dp)
                 Spacer(Modifier.width(6.dp))
@@ -134,12 +136,12 @@ fun CameraChip(text: String, active: Boolean, onClick: () -> Unit) {
     Text(
         text,
         color = if (active) Color.Black else Color.White,
-        fontSize = 13.sp,
+        fontSize = 15.sp,
         fontWeight = FontWeight.Medium,
-        modifier = Modifier.clip(RoundedCornerShape(16.dp))
+        modifier = Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp))
             .background(if (active) Color(0xFFFFD54F) else Color(0x99000000))
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = 16.dp, vertical = 13.dp),
     )
 }
 

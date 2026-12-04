@@ -28,6 +28,11 @@ object Dimens {
     /** Width share of a 2D code (place QR, marking) when a second code is shown below it. */
     const val TWO_CODES_2D_FRACTION = 0.55f
 
+    /** "Предыдущее" / "Далее" under the codes: "Далее" is the one pressed all the time. */
+    val StepButtonHeight = 64.dp
+    const val PREV_BUTTON_WEIGHT = 1.2f
+    const val NEXT_BUTTON_WEIGHT = 2f
+
     /** Width share and shape of the codes on the review screen. */
     const val PLACE_2D_FRACTION = 0.85f
     const val EAN_WIDTH_FRACTION = 0.8f

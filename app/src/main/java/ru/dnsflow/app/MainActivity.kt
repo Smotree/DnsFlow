@@ -1,5 +1,7 @@
 package ru.dnsflow.app
 
+import kotlinx.coroutines.launch
+import ru.dnsflow.app.data.Repo
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -83,6 +85,8 @@ class MainActivity : ComponentActivity() {
                             part = args.getInt("part"),
                             onBack = back,
                             openProblems = { id -> nav.navigate("problems?sid=$id") { popUpTo("home") } },
+                            // A box found after "Готово": back to scanning the same acceptance.
+                            openReceive = { id -> App.instance.scope.launch { Repo.reopenSession(id) }; nav.navigate("receive/$id") },
                         )
                     }
                     composable("damaged/{sid}", listOf(navArgument("sid") { type = NavType.LongType })) {

@@ -98,7 +98,10 @@ object Repo {
     }
 
     suspend fun setProblem(placeId: Long, problem: Boolean, note: String? = null) {
-        change(placeId, Merge.Group.PROBLEM) { it.copy(problem = problem, problemNote = note ?: it.problemNote, problemResolved = false) }
+        change(placeId, Merge.Group.PROBLEM) {
+            // Editing the note of a solved problem keeps it solved; a new mark starts unsolved.
+            it.copy(problem = problem, problemNote = note ?: it.problemNote, problemResolved = problem && it.problem && it.problemResolved)
+        }
     }
 
     /** The place's free comment; blank clears it. */
@@ -142,16 +145,36 @@ object Repo {
 
     /** Photos stay on this phone: not sent to other phones, so no sync timestamp change. */
     suspend fun addPhoto(placeId: Long, name: String) {
-        edit(placeId) { p -> p.copy(photos = (p.photos.lines().filter { it.isNotBlank() } + name).joinToString("\n")) }
+        val p = edit(placeId) { p -> p.copy(photos = (p.photos.lines().filter { it.isNotBlank() } + name).joinToString("\n")) } ?: return
+        Sync.photoAdded(p.sessionId)
+    }
+
+    /** A photo received from another phone for the place [raw]; false when that place is not here. */
+    suspend fun attachReceivedPhoto(sessionId: Long, raw: String, name: String): Boolean {
+        val place = dao.findPlace(sessionId, raw) ?: return false
+        edit(place.id) { p ->
+            val names = p.photos.lines().filter { it.isNotBlank() }
+            if (name in names) null else p.copy(photos = (names + name).joinToString("\n"))
+        }
+        return true
     }
 
     suspend fun removePhoto(placeId: Long, name: String) {
         edit(placeId) { p -> p.copy(photos = p.photos.lines().filter { it.isNotBlank() && it != name }.joinToString("\n")) }
         java.io.File(java.io.File(app.filesDir, "photos"), name).delete()
+        // Local only: the colleague keeps a copy already sent; one still on its way is called off.
+        app.prefs.deletedPhotos = app.prefs.deletedPhotos + name
+        Sync.photoDeleted(name)
     }
 
     suspend fun deletePlace(placeId: Long) {
         val p = change(placeId, Merge.Group.DELETED) { it.copy(deleted = true) } ?: return
+        renumber(p.sessionId)
+    }
+
+    /** Undo of [deletePlace]: the place comes back with everything it had. */
+    suspend fun restorePlace(placeId: Long) {
+        val p = change(placeId, Merge.Group.DELETED) { it.copy(deleted = false) } ?: return
         renumber(p.sessionId)
     }
 
@@ -192,6 +215,24 @@ object Repo {
 
     suspend fun renameSession(id: Long, title: String) {
         dao.session(id)?.let { dao.updateSession(it.copy(title = title)) }
+    }
+
+    /**
+     * Moves the places of acceptance [fromId] into [intoId] (joining a colleague's acceptance)
+     * and removes [fromId]. Photos stay: their files are kept and their names follow the places.
+     */
+    suspend fun absorbSession(fromId: Long, intoId: Long) {
+        val from = dao.placesWithDeleted(fromId)
+        applyRemote(intoId, from)
+        val into = dao.placesWithDeleted(intoId).associateBy { it.raw }
+        for (p in from) {
+            val names = p.photos.lines().filter { it.isNotBlank() }
+            val target = into[p.raw] ?: continue
+            if (names.isEmpty()) continue
+            edit(target.id) { t -> t.copy(photos = (t.photos.lines().filter { it.isNotBlank() } + names).distinct().joinToString("\n")) }
+        }
+        dao.deletePlacesOf(fromId)
+        dao.deleteSessionRow(fromId)
     }
 
     suspend fun deleteSession(id: Long) {

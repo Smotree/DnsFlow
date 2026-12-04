@@ -1,5 +1,7 @@
 package ru.dnsflow.app.ui
 
+import androidx.compose.material3.OutlinedTextField
+import ru.dnsflow.app.App
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -46,6 +48,8 @@ fun rememberSyncPermissions(): (() -> Unit) -> Unit {
     val context = LocalContext.current
     var pending by remember { mutableStateOf<(() -> Unit)?>(null) }
     var denied by remember { mutableStateOf(false) }
+    // Before the first joint work: a name the colleague can read instead of the phone model.
+    var askName by remember { mutableStateOf<(() -> Unit)?>(null) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
         if (res.values.all { it }) pending?.invoke() else denied = true
         pending = null
@@ -58,7 +62,7 @@ fun rememberSyncPermissions(): (() -> Unit) -> Unit {
             confirmButton = { TextButton(onClick = { denied = false }) { Text("OK") } },
         )
     }
-    return { action ->
+    fun withGrants(action: () -> Unit) {
         val missing = Sync.permissions.filter {
             ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
         }
@@ -67,6 +71,25 @@ fun rememberSyncPermissions(): (() -> Unit) -> Unit {
             launcher.launch(missing.toTypedArray())
         }
     }
+    askName?.let { next ->
+        var name by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = {},
+            properties = androidx.compose.ui.window.DialogProperties(dismissOnClickOutside = false),
+            title = { Text("Как вас зовут?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Имя увидит коллега: в списке телефонов и у мест, которые вы отсканировали. Поменять можно в настройках.", fontSize = 14.sp)
+                    OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true, placeholder = { Text("Например, Иван") })
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { App.instance.prefs.deviceName = name; askName = null; withGrants(next) }, enabled = name.isNotBlank()) { Text("Сохранить") }
+            },
+            dismissButton = { TextButton(onClick = { askName = null; withGrants(next) }) { Text("Пропустить") } },
+        )
+    }
+    return { action -> if (App.instance.prefs.hasOwnName) withGrants(action) else askName = action }
 }
 
 /** One-line status of the shared acceptance, shown under the top bar. */
@@ -76,6 +99,7 @@ fun SyncBanner(sessionId: Long, onClick: () -> Unit) {
     val context = LocalContext.current
     val withPermissions = rememberSyncPermissions()
     if (s.role == Sync.Role.NONE || s.sessionId != sessionId) return
+    val photosLeft by Sync.photosPending.collectAsState()
     // With an error, a tap fixes what is missing (permissions, location or Bluetooth switch) and retries.
     val fix: () -> Unit = {
         withPermissions {
@@ -92,12 +116,16 @@ fun SyncBanner(sessionId: Long, onClick: () -> Unit) {
     }
     val text = when {
         s.error != null -> "Связь: ${s.error}"
+        s.outdated.isNotEmpty() ->
+            "Обновите приложение на телефоне «${s.outdated.joinToString("», «")}»: в старой версии могут теряться части ГМ и включаться Wi-Fi"
         s.role == Sync.Role.HOST && s.peers.isEmpty() -> "Совместная приёмка: ждём подключения — нажмите, чтобы показать QR"
         s.peers.isEmpty() -> "Ищем телефон «${s.hostName}»… держите телефоны рядом"
-        else -> "В приёмке ${teamCount(s.team.size)}: ${s.team.joinToString { it.name }} · список общий"
+        else -> "В приёмке ${teamCount(s.team.size)}: ${s.team.joinToString { it.name }} · список общий" +
+            (if (photosLeft > 0) " · отправляется фото: $photosLeft" else "")
     }
     val color = when {
         s.error != null -> ProblemRed
+        s.outdated.isNotEmpty() -> Color(0xFFE65100)
         s.peers.isEmpty() -> Color(0xFF8D6E00)
         else -> OkGreen
     }
@@ -124,6 +152,17 @@ fun ShareDialog(sessionId: Long, onDismiss: () -> Unit, onJoinOther: (() -> Unit
     val hosting = s.role == Sync.Role.HOST && s.sessionId == sessionId
     val guest = s.role == Sync.Role.GUEST && s.sessionId == sessionId
     LaunchedEffect(Unit) { if (!guest) Sync.host(sessionId) }
+    var confirmStop by remember { mutableStateOf(false) }
+    if (confirmStop) {
+        AlertDialog(
+            onDismissRequest = { confirmStop = false },
+            title = { Text("Отключить совместную работу?") },
+            text = { Text("Телефоны перестанут обмениваться местами. Чтобы снова работать вместе, коллеге придётся заново отсканировать QR.") },
+            confirmButton = { TextButton(onClick = { confirmStop = false; Sync.stop(); onDismiss() }) { Text("Отключить", color = ProblemRed) } },
+            dismissButton = { TextButton(onClick = { confirmStop = false }) { Text("Отмена") } },
+        )
+        return
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (guest) "Совместная приёмка" else "Сканировать вместе") },
@@ -156,7 +195,7 @@ fun ShareDialog(sessionId: Long, onDismiss: () -> Unit, onJoinOther: (() -> Unit
                         Text("Старший — другой телефон? Присоединить эту приёмку к нему", textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                     }
                 }
-                TextButton(onClick = { Sync.stop(); onDismiss() }) { Text("Отключить совместную работу", color = ProblemRed) }
+                TextButton(onClick = { confirmStop = true }) { Text("Отключить совместную работу", color = ProblemRed) }
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Закрыть") } },
@@ -169,7 +208,7 @@ fun JoinScreen(fromSessionId: Long?, onBack: () -> Unit, joined: (Long) -> Unit)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val withPermissions = rememberSyncPermissions()
-    var message by remember { mutableStateOf("Наведите камеру на QR «Сканировать вместе» на телефоне старшего") }
+    var message by remember { mutableStateOf("Наведите камеру на QR приглашения на телефоне старшего: он открывает его кнопкой «Вместе» в своей приёмке") }
     Column(Modifier.fillMaxSize().background(Color(0xFF333333))) {
         TopBar(
             "Присоединиться к приёмке",

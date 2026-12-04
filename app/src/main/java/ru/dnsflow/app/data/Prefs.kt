@@ -29,6 +29,19 @@ class Prefs(context: Context) {
         get() = sp.getString("deviceName", null)?.takeIf { it.isNotBlank() } ?: android.os.Build.MODEL
         set(v) = sp.edit { putString("deviceName", v.trim()) }
 
+    /** Photos deleted on this phone: never taken back from the colleague's copy. */
+    var deletedPhotos: Set<String>
+        get() = sp.getStringSet("deletedPhotos", emptySet())!!.toSet()
+        set(v) = sp.edit { putStringSet("deletedPhotos", v) }
+
+    /** The worker typed a name; otherwise the phone model ("M2101K7BNY") stands in for it. */
+    val hasOwnName: Boolean get() = !sp.getString("deviceName", null).isNullOrBlank()
+
+    /** One-time new search of "not on site" products when 2.6 started accepting product variants. */
+    var notFoundRechecked26: Boolean
+        get() = sp.getBoolean("notFoundRechecked26", false)
+        set(v) = sp.edit { putBoolean("notFoundRechecked26", v) }
+
     /** One-time re-check of products found before the stale-page fix (1.8). */
     var lookupRechecked: Boolean
         get() = sp.getBoolean("lookupRecheckedV18", false)

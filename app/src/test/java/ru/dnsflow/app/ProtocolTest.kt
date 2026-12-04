@@ -21,10 +21,13 @@ class ProtocolTest {
     }
 
     @Test fun helloCarriesWhoSentIt() {
-        val msg = JSONObject(Protocol.hello("uid", "Машина", team[1]).toString())
+        val msg = JSONObject(Protocol.hello("uid", "Машина", team[1], version = 17).toString())
         assertEquals(team[1], Protocol.readHelloMember(msg))
-        // Phones before 2.4 send only the title.
-        assertNull(Protocol.readHelloMember(JSONObject().put("t", "hello").put("uid", "uid").put("title", "x")))
+        assertEquals(17, Protocol.readHelloVersion(msg))
+        // Phones before 2.4 send only the title; before 2.6 no version, read as 0 (older than any).
+        val old = JSONObject().put("t", "hello").put("uid", "uid").put("title", "x")
+        assertNull(Protocol.readHelloMember(old))
+        assertEquals(0, Protocol.readHelloVersion(old))
     }
 
     @Test fun splitKeepsTheAssignmentAndTheOldFields() {
@@ -55,5 +58,24 @@ class ProtocolTest {
         val back = Protocol.placeFromJson(old)
         assertNull(back.markCode)
         assertEquals(UNKNOWN_AT, back.markAt)
+    }
+
+    @Test fun photosGoOnlyWhereTheyAreMissing() {
+        val mine = mapOf("a.jpg" to "mst1", "b.jpg" to "mst2", "c.jpg" to "mst2")
+        // The colleague has a.jpg and deleted b.jpg: only c.jpg goes, b.jpg is never sent back.
+        val msg = JSONObject(Protocol.photos("uid", mapOf("a.jpg" to "mst1"), setOf("b.jpg"), reply = false).toString())
+        val theirs = Protocol.readPhotos(msg)
+        assertEquals(mapOf("c.jpg" to "mst2"), Protocol.photosToSend(mine, theirs))
+        assertEquals(false, theirs.reply)
+        // A list from a phone that has nothing yet asks for everything.
+        val empty = Protocol.readPhotos(JSONObject(Protocol.photos("uid", emptyMap(), emptySet(), reply = true).toString()))
+        assertEquals(mine, Protocol.photosToSend(mine, empty))
+    }
+
+    @Test fun photoAnnouncementNamesItsFile() {
+        val msg = JSONObject(Protocol.photo("uid", "mst1", "a.jpg", 42L).toString())
+        assertEquals(Protocol.PHOTO, msg.getString("t"))
+        assertEquals(42L, msg.getLong("pid"))
+        assertEquals("a.jpg", msg.getString("name"))
     }
 }

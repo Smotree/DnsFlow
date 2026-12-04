@@ -88,7 +88,7 @@ private fun ManualSplitDialog(session: Session, total: Int, onDismiss: () -> Uni
                     }
                 }
                 Text(
-                    "Всего $total мест, примерно по ${(total + parts - 1) / parts} на телефон. Делите, когда все места уже отсканированы: " +
+                    "Всего ${placesCount(total)}, примерно по ${(total + parts - 1) / parts} на телефон. Делите, когда все места уже отсканированы: " +
                         "на каждом телефоне выберите одинаковое число частей и свою часть.",
                     fontSize = 12.sp, color = Color.Gray,
                 )

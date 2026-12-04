@@ -1,5 +1,7 @@
 package ru.dnsflow.app.ui
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -10,7 +12,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -84,17 +85,22 @@ fun ProblemDialog(place: Place, onSave: (note: String) -> Unit, onClear: () -> U
     AlertDialog(
         onDismissRequest = { if (problemDraftChanged(place, note)) onSave(note) else onDismiss() },
         title = { Text("Проблема: место ${Codes.parsePlace(place.raw).number}") },
-        text = { ProblemEditor(note) { note = it } },
+        text = {
+            // Scrolls so the field and the buttons stay reachable with the keyboard up on a small phone.
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ProblemEditor(note) { note = it }
+                if (place.problem) {
+                    TextButton(onClick = onClear, modifier = Modifier.fillMaxWidth()) { Text("Снять пометку «проблема»") }
+                }
+            }
+        },
         confirmButton = {
             Button(
                 onClick = { onSave(note) },
                 colors = ButtonDefaults.buttonColors(containerColor = ProblemRed),
             ) { Text("Сохранить") }
         },
-        dismissButton = {
-            if (place.problem) OutlinedButton(onClick = onClear) { Text("Снять пометку") }
-            else TextButton(onClick = onDismiss) { Text("Отмена") }
-        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
     )
 }
 

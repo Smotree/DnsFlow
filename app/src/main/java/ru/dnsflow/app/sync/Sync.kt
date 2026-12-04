@@ -1,5 +1,6 @@
 package ru.dnsflow.app.sync
 
+import ru.dnsflow.app.BuildConfig
 import android.Manifest
 import android.bluetooth.BluetoothManager
 import android.content.pm.PackageManager
@@ -78,6 +79,8 @@ object Sync {
         val me: Member? = null,
         /** The team as the host last sent it (guests only). */
         val roster: List<Member> = emptyList(),
+        /** Linked phones with an older app: they may still lose data or switch Wi-Fi on. */
+        val outdated: List<String> = emptyList(),
     ) {
         /** Every phone of the shared acceptance, this one included, the host first. */
         val team: List<Member>
@@ -100,6 +103,30 @@ object Sync {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val client: ConnectionsClient by lazy { Nearby.getConnectionsClient(app) }
     private val names = mutableMapOf<String, String>()
+    /** When the last data message went out; photos wait for a quiet link. */
+    @Volatile private var lastSentAt = 0L
+    private val photos by lazy {
+        PhotoSync(
+            client, scope,
+            current = { _state.value.takeIf { it.role != Role.NONE }?.let { it.sessionId to it.uid } },
+            lastMessageAt = { lastSentAt },
+            sendTo = ::sendTo,
+            peers = { _state.value.peers.map { it.id } },
+        )
+    }
+
+    /** Photos of the shared acceptance still to send from this phone. */
+    val photosPending: kotlinx.coroutines.flow.StateFlow<Int> get() = photos.pending
+
+    /** A photo was added on this phone: offer it to the linked phones. */
+    fun photoAdded(sessionId: Long) {
+        val s = _state.value
+        if (s.role == Role.NONE || s.sessionId != sessionId) return
+        photos.announce(s.peers.map { it.id })
+    }
+
+    /** A photo was deleted on this phone: a transfer of it that has not finished is called off. */
+    fun photoDeleted(name: String) = photos.deleted(name)
 
     /** Read on every start, so a change in the settings applies from the next connection. */
     private fun link() = LinkOptions(app.prefs.syncUseWifi)
@@ -185,7 +212,7 @@ object Sync {
             return
         }
         client.startAdvertising(endpointName(session.uid), SERVICE_ID, lifecycle, link().advertising())
-            .addOnFailureListener { fail("Не удалось включить приём подключений", it) }
+            .addOnFailureListener { fail("не удалось включить приём подключений", it) }
     }
 
     // ---- Guest ----
@@ -204,8 +231,7 @@ object Sync {
         val sessionId = when {
             existing != null && from != null && from.id != existing.id -> {
                 // Both exist: move this acceptance's places into the shared one.
-                Repo.applyRemote(existing.id, dao.placesWithDeleted(from.id))
-                Repo.deleteSession(from.id)
+                Repo.absorbSession(from.id, existing.id)
                 existing.id
             }
             existing != null -> existing.id
@@ -265,6 +291,7 @@ object Sync {
             client.stopAllEndpoints()
         }
         names.clear()
+        photos.reset()
         _state.value = State()
     }
 
@@ -297,11 +324,15 @@ object Sync {
             }
             if (_state.value.role == Role.GUEST) finder.onConnected()
             broadcastRoster()
-            scope.launch { sendFullState(endpointId) }
+            scope.launch {
+                sendFullState(endpointId)
+                photos.announce(listOf(endpointId))
+            }
         }
 
         override fun onDisconnected(endpointId: String) {
             names.remove(endpointId)
+            photos.dropPeer(endpointId)
             _state.update { it.copy(peers = it.peers.filter { p -> p.id != endpointId }) }
             broadcastRoster()
             if (_state.value.role == Role.GUEST && !_state.value.connected) {
@@ -313,6 +344,10 @@ object Sync {
 
     private val payloads = object : PayloadCallback() {
         override fun onPayloadReceived(endpointId: String, payload: Payload) {
+            if (payload.type == Payload.Type.FILE) {
+                photos.onFile(payload)
+                return
+            }
             val bytes = payload.asBytes() ?: return
             scope.launch {
                 runCatching { handle(endpointId, JSONObject(String(bytes, Charsets.UTF_8))) }
@@ -320,7 +355,7 @@ object Sync {
             }
         }
 
-        override fun onPayloadTransferUpdate(endpointId: String, update: PayloadTransferUpdate) {}
+        override fun onPayloadTransferUpdate(endpointId: String, update: PayloadTransferUpdate) = photos.onUpdate(endpointId, update)
     }
 
     private suspend fun handle(from: String, msg: JSONObject) {
@@ -328,6 +363,10 @@ object Sync {
         if (msg.optString("uid") != s.uid) return
         when (msg.optString("t")) {
             Protocol.HELLO -> {
+                if (Protocol.readHelloVersion(msg) < BuildConfig.VERSION_CODE) {
+                    val name = msg.optString("name").ifBlank { s.peers.firstOrNull { it.id == from }?.name ?: "коллеги" }
+                    _state.update { st -> st.copy(outdated = (st.outdated + name).distinct()) }
+                }
                 Protocol.readHelloMember(msg)?.let { member ->
                     // The same phone back on a new link before the old one timed out: drop the old one.
                     val stale = s.peers.filter { it.id != from && it.member?.id == member.id }
@@ -342,6 +381,8 @@ object Sync {
                     if (title.isNotBlank() && local.title != title) app.dao.updateSession(local.copy(title = title))
                 }
             }
+            Protocol.PHOTOS -> photos.onList(from, msg)
+            Protocol.PHOTO -> photos.onAnnounce(msg)
             Protocol.ROSTER -> if (s.role == Role.GUEST) _state.update { it.copy(roster = Protocol.readRoster(msg)) }
             Protocol.PLACES -> {
                 val res = Repo.applyRemote(s.sessionId, Protocol.readPlaces(msg), renumber = false)
@@ -389,7 +430,7 @@ object Sync {
     private suspend fun sendFullState(endpointId: String) {
         val s = _state.value
         val session = app.dao.session(s.sessionId) ?: return
-        sendTo(listOf(endpointId), Protocol.hello(s.uid, session.title, me()))
+        sendTo(listOf(endpointId), Protocol.hello(s.uid, session.title, me(), BuildConfig.VERSION_CODE))
         val places = app.dao.placesWithDeleted(s.sessionId)
         places.chunked(Protocol.CHUNK).forEach { sendTo(listOf(endpointId), Protocol.places(s.uid, it, myName())) }
         val eans = places.mapNotNull { it.ean }.toSet()
@@ -449,6 +490,7 @@ object Sync {
 
     private fun sendTo(endpoints: List<String>, msg: JSONObject) {
         if (endpoints.isEmpty()) return
+        lastSentAt = System.currentTimeMillis()
         client.sendPayload(endpoints, Payload.fromBytes(msg.toString().toByteArray(Charsets.UTF_8)))
             .addOnFailureListener { Log.w(TAG, "send failed", it) }
     }
@@ -461,6 +503,15 @@ object Sync {
 
     private fun fail(text: String, e: Exception) {
         Log.w(TAG, text, e)
-        _state.update { it.copy(error = "$text: ${e.message}", searching = false) }
+        _state.update { it.copy(error = "$text — ${plainReason(e)}", searching = false) }
+    }
+
+    /** Nearby's status codes in words a worker can act on; the raw code stays in the log. */
+    private fun plainReason(e: Exception): String = when ((e as? com.google.android.gms.common.api.ApiException)?.statusCode) {
+        8007 -> "Bluetooth не отвечает: выключите и снова включите его, затем нажмите здесь"
+        8034, 8033, 8032 -> "нет разрешений «Устройства поблизости» или «Местоположение»: нажмите здесь"
+        8001, 8002 -> "связь уже запускается, подождите несколько секунд"
+        8011, 8012 -> "второй телефон пропал из виду: держите телефоны рядом"
+        else -> "нажмите здесь, чтобы попробовать ещё раз"
     }
 }

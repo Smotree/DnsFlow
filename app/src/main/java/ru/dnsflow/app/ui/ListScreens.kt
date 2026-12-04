@@ -77,12 +77,16 @@ fun SessionScreen(
     var showShare by remember { mutableStateOf(false) }
     var showSplit by remember { mutableStateOf(false) }
     val withPermissions = rememberSyncPermissions()
+    val undo = rememberUndoBar()
     ResumeSync(sessionId)
 
     var menu by remember { mutableStateOf(false) }
 
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().background(Surfaces.Screen)) {
-        TopBar(session?.title ?: "", subtitle = session?.let { formatTime(it.createdAt) }, onBack = onBack, help = ScreenHelp.SESSION) {
+        TopBar(session?.title ?: "", subtitle = session?.let { s ->
+            placesCount(places.size) + "  ·  " + (if (s.finishedAt == null) "идёт сканирование" else "сканирование завершено")
+        }, onBack = onBack, help = ScreenHelp.SESSION) {
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Ещё", tint = Color.White) }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -151,7 +155,7 @@ fun SessionScreen(
                 PlaceSearchField(query, { query = it }, Modifier.fillMaxWidth())
                 SearchCaption(
                     query, shown.size, places.size,
-                    idleText = "Нажмите на место — QR и EAN, удерживайте — действия",
+                    idleText = "Нажмите на место — его коды для 1С и действия",
                     modifier = Modifier.padding(start = Dimens.CaptionIndent),
                 )
             }
@@ -165,9 +169,11 @@ fun SessionScreen(
                     p, productMap[p.ean],
                     needsMark = p.markCode == null && p.ean in markedSet,
                     onLongClick = { selected = p },
-                ) { openReview(p.id, 0) }
+                ) { selected = p }
             }
         }
+    }
+    UndoBarHost(undo, Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp))
     }
 
     selected?.let { p ->
@@ -175,11 +181,12 @@ fun SessionScreen(
             place = p,
             onDismiss = { selected = null },
             onScanEan = null,
-            onRemoveEan = { scope.launch { Repo.attachEan(p.id, null, null) }; selected = null },
-            onRemoveMark = { scope.launch { Repo.removeMark(p.id) }; selected = null },
+            onShowCode = { selected = null; openReview(p.id, 0) },
+            onRemoveEan = { selected = null; removeEanWithUndo(p, undo) },
+            onRemoveMark = { selected = null; removeMarkWithUndo(p, undo) },
             onProblem = { flag, note -> scope.launch { Repo.setProblem(p.id, flag, note) }; selected = null },
             onComment = { text -> scope.launch { Repo.setComment(p.id, text) } },
-            onDelete = { scope.launch { Repo.deletePlace(p.id) }; selected = null },
+            onDelete = { selected = null; deleteWithUndo(p, undo) },
         )
     }
 
@@ -195,7 +202,7 @@ fun SessionScreen(
             title = { Text("Удалить приёмку?") },
             text = {
                 Text(
-                    "Будут удалены все ${places.size} мест." +
+                    "Будет удалено: ${placesCount(places.size)}." +
                         if (problems > 0) "\nВнимание: среди них $problems нерешённых проблемных — они тоже пропадут." else ""
                 )
             },
