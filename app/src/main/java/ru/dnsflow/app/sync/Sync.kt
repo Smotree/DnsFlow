@@ -105,7 +105,7 @@ object Sync {
     private val names = mutableMapOf<String, String>()
     /** When the last data message went out; photos wait for a quiet link. */
     @Volatile private var lastSentAt = 0L
-    private val photos by lazy {
+    private val photos: PhotoSync by lazy {
         PhotoSync(
             client, scope,
             current = { _state.value.takeIf { it.role != Role.NONE }?.let { it.sessionId to it.uid } },
@@ -246,7 +246,7 @@ object Sync {
     }
 
     /** Guest: keeps looking for the host while out of range and reconnects as soon as it is back. */
-    private val finder by lazy {
+    private val finder: HostFinder by lazy {
         HostFinder(
             client, scope, SERVICE_ID, lifecycle, options = ::link,
             wanted = { _state.value.role == Role.GUEST && !_state.value.connected },
