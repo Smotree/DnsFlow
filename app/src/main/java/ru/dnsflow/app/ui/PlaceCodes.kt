@@ -1,6 +1,7 @@
 package ru.dnsflow.app.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -10,6 +11,8 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -23,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ru.dnsflow.app.data.CodeEncoding
@@ -40,8 +44,8 @@ private const val DEFAULT_EAN_FORMAT = "EAN_13"
  * One cargo place on the review screen: its QR on top and below it the product's code for 1C —
  * the "Честный знак" marking code when the product has one (then the EAN barcode is not shown,
  * only its digits), otherwise the EAN barcode if bound. A place with items sent apart from the
- * box lists every piece on its own, numbered "часть k из N", so the count on screen is the count
- * to show in 1C.
+ * box shows one piece at a time ([piece], 0 = the box), numbered "часть k из N"; "Далее" on the
+ * review screen steps through them, and the numbers under the QR jump to any of them.
  *
  * @param missingMark the product needs a marking code (seen on other boxes) but this box has none.
  */
@@ -54,6 +58,8 @@ fun PlaceCodes(
     modifier: Modifier,
     onProblem: () -> Unit,
     onComment: () -> Unit,
+    piece: Int = 0,
+    onPiece: (Int) -> Unit = {},
 ) {
     val info = Codes.parsePlace(place.raw)
     val is2d = CodeEncoding.is2d(place.format)
@@ -62,6 +68,8 @@ fun PlaceCodes(
     val twoCodes = withEan || mark != null
     val pieces = Pieces.of(place)
     val box = pieces.first().takeIf { pieces.size > 1 }
+    // A separate piece (not the box) is on screen: its own EAN instead of the box's codes.
+    val apart = pieces.getOrNull(piece)?.takeIf { showEan && !it.isBox }
     Column(
         modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -103,11 +111,22 @@ fun PlaceCodes(
                 "В месте ${box.total} шт.: коробка + ${box.total - 1} отдельно — покажите в 1С каждую",
                 color = PieceViolet, fontSize = 15.sp, fontWeight = FontWeight.Bold,
             )
+            if (showEan) PieceSwitch(total = box.total, current = piece, onPiece = onPiece)
         }
         if (missingMark) {
             Text("Код маркировки не отсканирован — у этого товара он есть", color = ProblemRed, fontSize = TextSizes.Small, fontWeight = FontWeight.Bold)
         }
-        if (mark != null) {
+        if (apart != null) {
+            Spacer(Modifier.height(Dimens.CodeGap))
+            CodeCaption(apart, "отдельно от коробки")
+            if (apart.ean != null) {
+                EanImage(apart.ean, null)
+                Spacer(Modifier.height(6.dp))
+                ProductLine(apart.ean, products[apart.ean], Modifier.fillMaxWidth(), large = true)
+            } else {
+                Text("EAN этой части не сканировали — товар смотрите на самой части", color = Color.Gray, fontSize = TextSizes.Body)
+            }
+        } else if (mark != null) {
             // A wide empty band between the codes so the 1C scanner reads only the one it is aimed at.
             Spacer(Modifier.height(Dimens.CodeGap))
             CodeCaption(box, "код маркировки «Честный знак»")
@@ -118,19 +137,38 @@ fun PlaceCodes(
             CodeCaption(box, "штрихкод товара (EAN)")
             EanImage(place.ean!!, place.eanFormat)
         }
-        Spacer(Modifier.height(6.dp))
-        ProductLine(place.ean, place.ean?.let(products::get), Modifier.fillMaxWidth(), large = true)
+        if (apart == null) {
+            Spacer(Modifier.height(6.dp))
+            ProductLine(place.ean, place.ean?.let(products::get), Modifier.fillMaxWidth(), large = true)
+        }
+    }
+}
 
-        // Items the warehouse sent apart from the box under the same label, one by one.
-        if (showEan) pieces.drop(1).forEach { piece ->
-            Spacer(Modifier.height(Dimens.CodeGap))
-            CodeCaption(piece, "отдельно от коробки")
-            if (piece.ean != null) {
-                EanImage(piece.ean, null)
-                ProductLine(piece.ean, products[piece.ean], Modifier.fillMaxWidth())
-            } else {
-                Text("EAN этой части не сканировали — товар смотрите на самой части", color = Color.Gray, fontSize = TextSizes.Small)
-            }
+/** "Части: [1] 2 3 4" — which piece is on screen; tap a number to show that one. */
+@Composable
+private fun PieceSwitch(total: Int, current: Int, onPiece: (Int) -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Dimens.SmallGap),
+        modifier = Modifier.padding(top = Dimens.SmallGap),
+    ) {
+        Text("Части:", color = PieceViolet, fontSize = TextSizes.Body)
+        for (i in 0 until total) {
+            val on = i == current
+            Text(
+                "${i + 1}",
+                color = if (on) Color.White else PieceViolet,
+                fontSize = TextSizes.Title,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(Dimens.CommentCorner))
+                    .background(if (on) PieceViolet else Color.Transparent)
+                    .border(1.dp, PieceViolet, RoundedCornerShape(Dimens.CommentCorner))
+                    .clickable { onPiece(i) }
+                    .size(Dimens.PieceButton)
+                    .wrapContentHeight(),
+            )
         }
     }
 }

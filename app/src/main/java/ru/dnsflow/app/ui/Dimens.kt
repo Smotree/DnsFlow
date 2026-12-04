@@ -53,6 +53,8 @@ object Dimens {
     val ScrubPreviewOffset = 12.dp
     val ScrubPreviewPadding = 14.dp
 
+    /** A piece number under the QR on the review screen ("Части: 1 2 3"). */
+    val PieceButton = 40.dp
     /** Number between the − and + buttons of a stepper. */
     val StepperValueWidth = 32.dp
     /** Rows of the "jump to place" list. */

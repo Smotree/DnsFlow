@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import ru.dnsflow.app.App
 import ru.dnsflow.app.data.Codes
+import ru.dnsflow.app.data.Pieces
 import ru.dnsflow.app.data.Place
 import ru.dnsflow.app.data.Product
 import ru.dnsflow.app.data.Repo
@@ -216,6 +217,10 @@ fun ReviewScreen(
             ) { index = 0 }
             index >= 0 -> {
                 val place = placesById[order[index].id]
+                // Pieces of this place shown one by one; every other place starts at its box.
+                var piece by rememberSaveable(index) { mutableStateOf(0) }
+                val pieceCount = if (place != null && prefs.reviewShowEan) Pieces.of(place).size else 1
+                val morePieces = piece < pieceCount - 1
                 HintCard(Hint.REVIEW_FLOW, Modifier.padding(horizontal = Dimens.ScreenPadding, vertical = Dimens.SmallGap))
                 if (place == null) {
                     Centered { Text("Место удалено") }
@@ -229,6 +234,8 @@ fun ReviewScreen(
                         modifier = Modifier.weight(1f),
                         onProblem = { problemFor = place },
                         onComment = { commentFor = place },
+                        piece = piece,
+                        onPiece = { piece = it },
                     ) }
                 }
                 Row(
@@ -236,8 +243,8 @@ fun ReviewScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     OutlinedButton(
-                        onClick = { if (index > 0) index-- },
-                        enabled = index > 0,
+                        onClick = { if (piece > 0) piece-- else if (index > 0) index-- },
+                        enabled = index > 0 || piece > 0,
                         // Narrow padding: the word must fit in one line on a small phone.
                         contentPadding = PaddingValues(horizontal = Dimens.SmallGap),
                         modifier = Modifier.weight(Dimens.PREV_BUTTON_WEIGHT).height(Dimens.StepButtonHeight),
@@ -247,12 +254,27 @@ fun ReviewScreen(
                             val now = System.currentTimeMillis()
                             if (now - steppedAt < STEP_GUARD_MS || index !in order.indices) return@Button
                             steppedAt = now
+                            // The next piece of this place first; the place counts as shown after its last one.
+                            if (morePieces) {
+                                piece++
+                                return@Button
+                            }
                             val id = order[index].id
                             coroutines.launch { Repo.setVerified(id) }
                             index++
                         },
                         modifier = Modifier.weight(Dimens.NEXT_BUTTON_WEIGHT).height(Dimens.StepButtonHeight),
-                    ) { Text(if (index == order.size - 1) "Готово" else "Далее", fontSize = 20.sp) }
+                    ) {
+                        Text(
+                            when {
+                                morePieces -> "Далее: часть ${piece + 2} из $pieceCount"
+                                index == order.size - 1 -> "Готово"
+                                else -> "Далее"
+                            },
+                            fontSize = if (morePieces) TextSizes.Title else 20.sp,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
         }
