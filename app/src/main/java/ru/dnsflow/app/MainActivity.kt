@@ -2,6 +2,7 @@ package ru.dnsflow.app
 
 import kotlinx.coroutines.launch
 import ru.dnsflow.app.data.Repo
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -12,12 +13,20 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import ru.dnsflow.app.picker.PickerState
+import ru.dnsflow.app.picker.WhereOverlayService
 import ru.dnsflow.app.recover.RecoverScreen
 import ru.dnsflow.app.ui.AppTheme
+import ru.dnsflow.app.ui.CellsScreen
 import ru.dnsflow.app.ui.HistoryScreen
 import ru.dnsflow.app.ui.HomeScreen
+import ru.dnsflow.app.ui.PickerScreen
+import ru.dnsflow.app.ui.TransitDetailScreen
+import ru.dnsflow.app.ui.TransitListsScreen
 import ru.dnsflow.app.ui.WhatsNewOnUpdate
 import ru.dnsflow.app.ui.JoinScreen
 import ru.dnsflow.app.data.ProblemFilter
@@ -30,13 +39,26 @@ import ru.dnsflow.app.ui.SessionScreen
 import ru.dnsflow.app.ui.SettingsScreen
 
 class MainActivity : ComponentActivity() {
+    private val pendingCellsTarget = mutableStateOf<Pair<String, String>?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        PickerState.init(this)
+        // Fresh app launch restores the default-on "Где?" button if permissions are granted.
+        if (savedInstanceState == null) PickerState.setWhereDismissedForRun(false)
+        WhereOverlayService.sync(this)
+        handleIncomingIntent(intent)
         enableEdgeToEdge()
         setContent {
             AppTheme {
                 val nav = rememberNavController()
                 val back: () -> Unit = { nav.popBackStack() }
+                val target by pendingCellsTarget
+                LaunchedEffect(target) {
+                    val t = target ?: return@LaunchedEffect
+                    pendingCellsTarget.value = null
+                    nav.navigate("cells?code=${Uri.encode(t.first)}&name=${Uri.encode(t.second)}")
+                }
                 NavHost(nav, startDestination = "home") {
                     composable("home") {
                         WhatsNewOnUpdate()
@@ -44,10 +66,35 @@ class MainActivity : ComponentActivity() {
                             openReceive = { id -> nav.navigate("receive/$id") },
                             openReview = { id -> nav.navigate("review/$id") },
                             openJoin = { nav.navigate("join") },
+                            openCells = { nav.navigate("cells") },
+                            openPicker = { nav.navigate("picker") },
+                            openTransits = { nav.navigate("transits") },
                             openHistory = { nav.navigate("history") },
                             openProblems = { nav.navigate("problems") },
                             openSettings = { nav.navigate("settings") },
                         )
+                    }
+                    composable(
+                        "cells?code={code}&name={name}",
+                        listOf(
+                            navArgument("code") { type = NavType.StringType; defaultValue = "" },
+                            navArgument("name") { type = NavType.StringType; defaultValue = "" },
+                        ),
+                    ) {
+                        CellsScreen(
+                            initialCode = it.arguments?.getString("code").orEmpty(),
+                            initialName = it.arguments?.getString("name").orEmpty(),
+                            onBack = back,
+                        )
+                    }
+                    composable("picker") {
+                        PickerScreen(onBack = back)
+                    }
+                    composable("transits") {
+                        TransitListsScreen(onBack = back, openList = { id -> nav.navigate("transit/$id") })
+                    }
+                    composable("transit/{lid}", listOf(navArgument("lid") { type = NavType.LongType })) {
+                        TransitDetailScreen(listId = it.arguments!!.getLong("lid"), onBack = back)
                     }
                     composable("join?from={from}", listOf(navArgument("from") { type = NavType.LongType; defaultValue = -1L })) {
                         val from = it.arguments!!.getLong("from").takeIf { id -> id > 0 }
@@ -138,5 +185,24 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Auto-start "Где?" as soon as overlay permission is granted and the app is active.
+        WhereOverlayService.sync(this)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        val code = intent?.getStringExtra(WhereOverlayService.EXTRA_OPEN_CELLS_CODE) ?: return
+        val name = intent.getStringExtra(WhereOverlayService.EXTRA_OPEN_CELLS_NAME).orEmpty()
+        intent.removeExtra(WhereOverlayService.EXTRA_OPEN_CELLS_CODE)
+        intent.removeExtra(WhereOverlayService.EXTRA_OPEN_CELLS_NAME)
+        pendingCellsTarget.value = code to name
     }
 }

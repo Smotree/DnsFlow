@@ -324,6 +324,7 @@ object Sync {
             }
             if (_state.value.role == Role.GUEST) finder.onConnected()
             broadcastRoster()
+            recordTeamParticipants()
             scope.launch {
                 sendFullState(endpointId)
                 photos.announce(listOf(endpointId))
@@ -375,6 +376,7 @@ object Sync {
                         st.copy(peers = st.peers.filter { it !in stale }.map { if (it.id == from) it.copy(member = member) else it })
                     }
                     broadcastRoster()
+                    recordTeamParticipants()
                 }
                 if (s.role == Role.GUEST) app.dao.session(s.sessionId)?.let { local ->
                     val title = msg.optString("title")
@@ -383,7 +385,10 @@ object Sync {
             }
             Protocol.PHOTOS -> photos.onList(from, msg)
             Protocol.PHOTO -> photos.onAnnounce(msg)
-            Protocol.ROSTER -> if (s.role == Role.GUEST) _state.update { it.copy(roster = Protocol.readRoster(msg)) }
+            Protocol.ROSTER -> if (s.role == Role.GUEST) {
+                _state.update { it.copy(roster = Protocol.readRoster(msg)) }
+                recordTeamParticipants()
+            }
             Protocol.PLACES -> {
                 val res = Repo.applyRemote(s.sessionId, Protocol.readPlaces(msg), renumber = false)
                 if (res.reorder) scheduleRenumber(s.sessionId)
@@ -454,10 +459,14 @@ object Sync {
      * places get their parts here and reach the others as usual, and every phone learns its own
      * part; the host passes the plan on to the rest. Returns once this phone's part is saved.
      */
-    suspend fun applySplit(plan: SplitPlan) {
+    suspend fun applySplit(
+        plan: SplitPlan,
+        codesFirst: Boolean = app.prefs.codesFirst,
+        balanceKbt: Boolean = app.prefs.balanceKbt,
+    ) {
         val s = _state.value
         if (s.role == Role.NONE) return
-        Repo.split(s.sessionId, plan.parts)
+        Repo.split(s.sessionId, plan.parts, codesFirst = codesFirst, balanceKbt = balanceKbt)
         saveMyPart(s.sessionId, plan.parts, s.me?.let { plan.partOf(it.id) } ?: 0)
         sendSplit(plan, except = null)
     }
@@ -479,6 +488,15 @@ object Sync {
         val s = _state.value
         if (s.role != Role.HOST || s.peers.isEmpty()) return
         sendTo(s.peers.map { it.id }, Protocol.roster(s.uid, s.team))
+    }
+
+    /** Persists all currently connected phone names into the session so history always shows them. */
+    private fun recordTeamParticipants() {
+        val s = _state.value
+        if (s.role == Role.NONE || s.sessionId == 0L) return
+        val names = s.team.map { it.name }.filter { it.isNotBlank() }
+        if (names.isEmpty()) return
+        scope.launch { Repo.recordParticipants(s.sessionId, names) }
     }
 
     private fun send(places: List<Place>, except: String? = null) {

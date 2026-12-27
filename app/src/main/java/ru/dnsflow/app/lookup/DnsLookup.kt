@@ -79,7 +79,7 @@ class DnsLookup(private val app: App) {
             val existing = app.dao.product(ean)
             if (existing == null || force) {
                 app.dao.upsertProduct(Product(ean, LookupStatus.PENDING))
-            } else if (existing.status == LookupStatus.FOUND) {
+            } else if (existing.status == LookupStatus.FOUND && !existing.code.isNullOrBlank()) {
                 return@launch
             }
             if (app.prefs.autoLookup || force) push(ean)
@@ -180,8 +180,8 @@ class DnsLookup(private val app: App) {
                     val name = json.optString("name").takeIf { it.isNotBlank() }
                     val code = json.optString("code").takeIf { it.isNotBlank() && it != "null" }
                     if (productSeenAt < 0) productSeenAt = tick
-                    // The code is what matters; wait a few seconds for the name, then take what we have.
-                    if ((code != null && name != null) || ((code != null || name != null) && (tick - productSeenAt) * TICK_MS >= 4000)) {
+                    // The code is what matters; wait longer for it when only the name showed up.
+                    if ((code != null && name != null) || (code != null && (tick - productSeenAt) * TICK_MS >= 4000) || (name != null && (tick - productSeenAt) * TICK_MS >= 9000)) {
                         app.dao.upsertProduct(
                             Product(
                                 ean = ean,
@@ -192,6 +192,7 @@ class DnsLookup(private val app: App) {
                                 updatedAt = now(),
                             )
                         )
+                        if (code != null) ru.dnsflow.app.data.CellsRepo.promoteEanToProductCode(ean, code, name)
                         wv.loadUrl("about:blank")
                         return
                     }
@@ -218,6 +219,7 @@ class DnsLookup(private val app: App) {
                                 updatedAt = now(),
                             )
                         )
+                        ru.dnsflow.app.data.CellsRepo.promoteEanToProductCode(ean, codes.first(), names.firstOrNull())
                         wv.loadUrl("about:blank")
                         return
                     } else if (json.optInt("n") == 1 && !followedList) {
@@ -288,7 +290,17 @@ class DnsLookup(private val app: App) {
               var body = document.body ? document.body.innerText : '';
               if (u.indexOf('/product/') >= 0) {
                 var h1 = document.querySelector('h1');
-                var m = document.title.match(/\|\s*(\d{4,9})\.?\s*$/) || body.match(/Код товара:?\s*(\d{4,9})/);
+                var metaCode = document.querySelector('[data-product-code], [data-code]');
+                var m = document.title.match(/\|\s*(\d{5,9})\.?\s*$/)
+                  || body.match(/Код товара:?\s*(\d{5,9})/)
+                  || (metaCode && (metaCode.getAttribute('data-product-code') || metaCode.getAttribute('data-code') || '').match(/(\d{5,9})/));
+                if (!m) {
+                  var scripts = document.querySelectorAll('script[type="application/ld+json"]');
+                  for (var i = 0; i < scripts.length; i++) {
+                    var sm = (scripts[i].textContent || '').match(/"sku"\s*:\s*"?(\d{5,9})"?/);
+                    if (sm) { m = sm; break; }
+                  }
+                }
                 // h1 fills in late on the mobile site; the title has the name right away.
                 var tn = document.title.match(/^Купить\s+(.+?)\s+в интернет-магазине DNS/);
                 var name = (h1 && h1.innerText.trim()) || (tn ? tn[1] : '');

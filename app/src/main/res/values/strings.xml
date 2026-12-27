@@ -1,2 +1,4 @@
 <resources>
+    <string name="accessibility_label">Приёмка (Веб-база: Где? и Наборщик)</string>
+    <string name="accessibility_desc">Определяет открытую карточку товара в «Веб-базе» для кнопки «Где?», а в «Наборщике» помогает собирать список и вбивать коды в поиск.</string>
 </resources>

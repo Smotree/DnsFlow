@@ -37,7 +37,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import ru.dnsflow.app.data.AcceptanceCloudSync
 import ru.dnsflow.app.scan.Feedback
 import ru.dnsflow.app.scan.ScannerView
 import ru.dnsflow.app.sync.Sync
@@ -153,6 +155,7 @@ fun ShareDialog(sessionId: Long, onDismiss: () -> Unit, onJoinOther: (() -> Unit
     val guest = s.role == Sync.Role.GUEST && s.sessionId == sessionId
     LaunchedEffect(Unit) { if (!guest) Sync.host(sessionId) }
     var confirmStop by remember { mutableStateOf(false) }
+    var forIphone by remember { mutableStateOf(false) }
     if (confirmStop) {
         AlertDialog(
             onDismissRequest = { confirmStop = false },
@@ -169,8 +172,37 @@ fun ShareDialog(sessionId: Long, onDismiss: () -> Unit, onJoinOther: (() -> Unit
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (hosting) {
-                    Text("На втором телефоне: главный экран → «Присоединиться» → наведите на этот QR.", fontSize = 13.sp)
-                    CodeImage(Sync.inviteText(s), "QR_CODE", Modifier.fillMaxWidth(0.8f).aspectRatio(1f))
+                    val canIphone = s.uid.isNotBlank() && AcceptanceCloudSync.isConfigured
+                    if (canIphone) {
+                        androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            androidx.compose.material3.FilterChip(
+                                selected = !forIphone,
+                                onClick = { forIphone = false },
+                                label = { Text("Android (BT)") },
+                            )
+                            androidx.compose.material3.FilterChip(
+                                selected = forIphone,
+                                onClick = { forIphone = true },
+                                label = { Text("iPhone (облако)") },
+                            )
+                        }
+                    }
+                    if (!forIphone || !canIphone) {
+                        Text("На втором Android: главный экран → «Вместе» → наведите на этот QR.", fontSize = 13.sp)
+                        CodeImage(Sync.inviteText(s), "QR_CODE", Modifier.fillMaxWidth(0.8f).aspectRatio(1f))
+                    } else {
+                        val context = LocalContext.current
+                        val joinUrl = AcceptanceCloudSync.iPhoneJoinUrl(s.uid)
+                        Text("На iPhone: просто наведите обычную камеру на этот QR — откроется общая приёмка в Safari.", fontSize = 13.sp)
+                        CodeImage(joinUrl, "QR_CODE", Modifier.fillMaxWidth(0.78f).aspectRatio(1f))
+                        TextButton(onClick = {
+                            val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(android.content.Intent.EXTRA_TEXT, "Присоединяйся к приёмке: $joinUrl")
+                            }
+                            context.startActivity(android.content.Intent.createChooser(send, "Ссылка для iPhone"))
+                        }) { Text("Отправить ссылку для iPhone") }
+                    }
                 }
                 if (guest) Text("Вы подключаетесь к телефону «${s.hostName}». Сканы сразу видны у всех.", fontSize = 13.sp)
                 Text(
@@ -202,20 +234,48 @@ fun ShareDialog(sessionId: Long, onDismiss: () -> Unit, onJoinOther: (() -> Unit
     )
 }
 
-/** Guest side: scan the host's invite QR. */
+/** Guest side: scan the host's invite QR (Android Bluetooth Nearby OR iPhone cloud QR). */
 @Composable
 fun JoinScreen(fromSessionId: Long?, onBack: () -> Unit, joined: (Long) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val withPermissions = rememberSyncPermissions()
-    var message by remember { mutableStateOf("Наведите камеру на QR приглашения на телефоне старшего: он открывает его кнопкой «Вместе» в своей приёмке") }
+    var joining by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("Наведите камеру на QR приглашения от коллеги (Android или iPhone)") }
     Column(Modifier.fillMaxSize().background(Color(0xFF333333))) {
         TopBar(
             "Присоединиться к приёмке",
             subtitle = if (fromSessionId != null) "Уже отсканированные места этой приёмки объединятся с общей" else null,
             onBack = onBack,
         )
-        ScannerView(Modifier.fillMaxWidth().height(380.dp)) { raw, _ ->
+        ScannerView(Modifier.fillMaxWidth().height(380.dp), paused = joining) { raw, _ ->
+            if (joining) return@ScannerView
+            val cloudUid = AcceptanceCloudSync.parseJoinUid(raw)
+            if (cloudUid != null) {
+                if (!AcceptanceCloudSync.isConfigured) {
+                    message = "Общая база не настроена в Настройках"
+                    Feedback.error(context)
+                    return@ScannerView
+                }
+                Feedback.ok(context)
+                joining = true
+                message = "Подключение к общей приёмке (iPhone / облако)…"
+                scope.launch {
+                    val res = AcceptanceCloudSync.downloadToLocal(cloudUid)
+                    res.onSuccess { targetId ->
+                        if (fromSessionId != null && fromSessionId != targetId) {
+                            ru.dnsflow.app.data.Repo.absorbSession(fromSessionId, targetId)
+                        }
+                        ru.dnsflow.app.data.Repo.recordParticipants(targetId, listOf(ru.dnsflow.app.App.instance.prefs.deviceName))
+                        joined(targetId)
+                    }.onFailure { err ->
+                        joining = false
+                        message = err.message ?: "Не удалось загрузить приёмку"
+                        Feedback.error(context)
+                    }
+                }
+                return@ScannerView
+            }
             if (!Sync.isInvite(raw)) {
                 message = "Это не QR приглашения. Откройте приёмку на другом телефоне и нажмите «Вместе»"
                 Feedback.error(context)
@@ -223,21 +283,34 @@ fun JoinScreen(fromSessionId: Long?, onBack: () -> Unit, joined: (Long) -> Unit)
             }
             Feedback.ok(context)
             withPermissions {
-                scope.launch { Sync.join(raw, fromSessionId)?.let(joined) ?: run { message = "Не удалось прочитать приглашение" } }
+                joining = true
+                scope.launch {
+                    Sync.join(raw, fromSessionId)?.let(joined) ?: run {
+                        joining = false
+                        message = "Не удалось прочитать приглашение"
+                    }
+                }
             }
         }
         Text(message, color = Color.White, fontSize = 16.sp, modifier = Modifier.padding(16.dp))
         Text(
-            "Телефоны соединяются напрямую по Bluetooth, интернет и Wi‑Fi не нужны. Держите их рядом, Bluetooth должен быть включён.",
+            "Android ↔ Android соединяются по Bluetooth. Android ↔ iPhone — через вашу общую Google Таблицу.",
             color = Color.LightGray, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp),
         )
     }
 }
 
-/** Turns the shared mode of this acceptance back on after an app restart. */
+/** Turns the shared mode back on after an app restart AND polls the cloud sheet for iPhone scans. */
 @Composable
 fun ResumeSync(sessionId: Long) {
     LaunchedEffect(sessionId) {
         ru.dnsflow.app.App.instance.dao.session(sessionId)?.let(Sync::resume)
+        if (!AcceptanceCloudSync.isConfigured) return@LaunchedEffect
+        // First push immediately so an iPhone joining sees this acceptance right away.
+        AcceptanceCloudSync.markDirty(sessionId, immediate = true)
+        while (true) {
+            delay(10_000L)
+            AcceptanceCloudSync.pullAndMergeSession(sessionId)
+        }
     }
 }

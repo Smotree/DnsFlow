@@ -25,6 +25,7 @@ import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -33,6 +34,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size as ComposeSize
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -53,9 +60,11 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.mlkit.vision.barcode.BarcodeScanning
+import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
 import ru.dnsflow.app.App
 import ru.dnsflow.app.data.Codes
+import ru.dnsflow.app.data.Marking
 import java.util.concurrent.Executors
 
 /**
@@ -85,11 +94,30 @@ fun ScannerView(
     Box(modifier.clipToBounds().background(Color.Black), contentAlignment = Alignment.Center) {
         if (granted) {
             CameraPreview(paused, torch, repeatMs, pick, onUnreadableQr, onCode)
-            // Aiming frame
+            // Dim outside the real scanning region so it is unmistakable where the scanner reads.
+            Canvas(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+            ) {
+                drawRect(Color(0x66000000))
+                val rw = size.width * ScanRegion.FRAME_WIDTH_FRACTION
+                val rh = size.height * ScanRegion.FRAME_HEIGHT_FRACTION
+                val left = (size.width - rw) / 2f
+                val top = (size.height - rh) / 2f
+                drawRoundRect(
+                    color = Color.Transparent,
+                    topLeft = Offset(left, top),
+                    size = ComposeSize(rw, rh),
+                    cornerRadius = CornerRadius(12.dp.toPx(), 12.dp.toPx()),
+                    blendMode = BlendMode.Clear,
+                )
+            }
+            // Aiming frame matching ScanRegion filter exactly.
             Box(
                 Modifier
-                    .fillMaxWidth(0.75f)
-                    .fillMaxHeight(0.6f)
+                    .fillMaxWidth(ScanRegion.FRAME_WIDTH_FRACTION)
+                    .fillMaxHeight(ScanRegion.FRAME_HEIGHT_FRACTION)
                     .border(2.dp, if (paused) Color.Gray else Color(0xFFFC8507), RoundedCornerShape(12.dp))
             )
         } else {
@@ -167,13 +195,30 @@ private fun CameraPreview(
                     for (r in 0 until h) { buf.position(r * plane.rowStride); buf.get(y, r * w, w) }
                     sawSquares = QrProbe.seesQr(y, w, h)
                 }
-                val input = InputImage.fromMediaImage(media, proxy.imageInfo.rotationDegrees)
+                val rot = proxy.imageInfo.rotationDegrees
+                val imgW = if (rot == 90 || rot == 270) proxy.height else proxy.width
+                val imgH = if (rot == 90 || rot == 270) proxy.width else proxy.height
+                val viewW = previewView.width
+                val viewH = previewView.height
+                val input = InputImage.fromMediaImage(media, rot)
                 val read = scanner.process(input)
                 val words = if (probing && !sawSquares) text.process(input) else null
                 read
                     .addOnSuccessListener { codes ->
-                        if (codes.any { !it.rawValue.isNullOrEmpty() }) watch.decoded(System.currentTimeMillis())
-                        val seen = codes.mapNotNull { c -> c.rawValue?.takeIf { it.isNotEmpty() }?.let { it to Codes.formatName(c.format) } }
+                        // Ignore barcodes outside the visible orange aiming frame so neighboring boxes are never read.
+                        val inside = codes.filter { c ->
+                            val box = c.boundingBox ?: return@filter true
+                            ScanRegion.isInsideAimFrame(
+                                centerX = box.exactCenterX(),
+                                centerY = box.exactCenterY(),
+                                imgW = imgW,
+                                imgH = imgH,
+                                viewW = viewW,
+                                viewH = viewH,
+                            )
+                        }
+                        if (inside.any { !it.rawValue.isNullOrEmpty() || (it.rawBytes?.isNotEmpty() == true) }) watch.decoded(System.currentTimeMillis())
+                        val seen = inside.mapNotNull { c -> decodeBarcodeText(c)?.let { it to Codes.formatName(c.format) } }
                         val (raw, format) = currentPick(seen) ?: return@addOnSuccessListener
                         val now = System.currentTimeMillis()
                         if (currentPaused) return@addOnSuccessListener
@@ -240,4 +285,26 @@ object Feedback {
             vibrator?.vibrate(VibrationEffect.createWaveform(pattern, -1))
         }
     }
+}
+
+/**
+ * Extracts text from an ML Kit [Barcode]. For GS1 DataMatrix codes, falls back to [Barcode.getRawBytes]
+ * (ISO-8859-1) when [Barcode.getRawValue] contains replacement chars or drops valid marking structure,
+ * and logs non-printable characters once to diagnose scanner issues.
+ */
+private fun decodeBarcodeText(c: Barcode): String? {
+    val rawVal = c.rawValue?.takeIf { it.isNotEmpty() }
+    if (c.format != Barcode.FORMAT_DATA_MATRIX) return rawVal
+    val bytesText = c.rawBytes?.takeIf { it.isNotEmpty() }?.let { String(it, Charsets.ISO_8859_1) }
+    val chosen = when {
+        rawVal == null -> bytesText
+        rawVal.contains('\uFFFD') && bytesText != null -> bytesText
+        Marking.parse(rawVal) == null && bytesText != null && Marking.parse(bytesText) != null -> bytesText
+        else -> rawVal
+    } ?: return null
+    if (Marking.parse(chosen) != null && Marking.hasStrayChars(chosen)) {
+        val desc = chosen.map { if (it < ' ' || it == '\u007F' || it == '\uFFFD') "<${it.code}>" else it }.joinToString("")
+        android.util.Log.d("Scanner", "DataMatrix marking had stray chars before normalize: $desc")
+    }
+    return chosen
 }

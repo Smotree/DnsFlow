@@ -37,14 +37,15 @@ object Codes {
      */
     fun pick(codes: List<Pair<String, String>>, waitingForEan: Boolean, waitingForMark: Boolean = false): Pair<String, String>? {
         val place = codes.firstOrNull { (raw, fmt) -> isPlaceCode(raw, fmt) }
+        val localQr = codes.firstOrNull { (raw, fmt) -> fmt == "QR_CODE" && DnsLocalCode.isLocalQr(raw) }
         val product = codes.filter { isProduct(it.second) && it.second != "UPC_E" }
             .minByOrNull { (raw, fmt) -> productRank(raw, fmt) }
         val mark = codes.firstOrNull { (raw, fmt) -> Marking.isMarking(raw, fmt) }
         return when {
-            // The marking code holds the EAN too, so it is the better answer to "scan the product".
+            // The marking code holds the EAN too; a DNS local sticker QR already carries the exact product code.
             waitingForMark -> mark ?: place
-            waitingForEan -> mark ?: product ?: place
-            else -> place ?: mark ?: product
+            waitingForEan -> mark ?: localQr ?: product ?: place
+            else -> place ?: mark ?: localQr ?: product
         }
     }
 

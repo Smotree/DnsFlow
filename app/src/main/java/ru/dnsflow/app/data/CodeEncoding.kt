@@ -38,8 +38,11 @@ object CodeEncoding {
     /** [text] as [formatName], or as Code 128 if that format cannot hold it; null if neither can. */
     fun encode(text: String, formatName: String, width: Int, height: Int): BitMatrix? {
         val fmt = format(formatName)
-        return runCatching { MultiFormatWriter().encode(text, fmt, width, height, hints(text, fmt)) }
-            .recoverCatching { MultiFormatWriter().encode(text, BarcodeFormat.CODE_128, width, height, hints(text, BarcodeFormat.CODE_128)) }
+        // Always normalize marking codes so even older/synced values with stray leading/trailing
+        // or duplicate GS characters never emit extra FNC1/squares into 1C.
+        val payload = if (fmt == BarcodeFormat.DATA_MATRIX && Marking.parse(text) != null) Marking.normalize(text) else text
+        return runCatching { MultiFormatWriter().encode(payload, fmt, width, height, hints(payload, fmt)) }
+            .recoverCatching { MultiFormatWriter().encode(payload, BarcodeFormat.CODE_128, width, height, hints(payload, BarcodeFormat.CODE_128)) }
             .getOrNull()
     }
 }

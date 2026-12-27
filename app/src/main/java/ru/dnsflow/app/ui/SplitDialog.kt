@@ -4,9 +4,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -15,6 +17,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
@@ -22,6 +25,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import ru.dnsflow.app.App
+import ru.dnsflow.app.data.BulkSplit
+import ru.dnsflow.app.data.Place
+import ru.dnsflow.app.data.Product
 import ru.dnsflow.app.data.Repo
 import ru.dnsflow.app.data.Session
 import ru.dnsflow.app.sync.Member
@@ -37,7 +43,13 @@ private const val MANUAL_DEFAULT_PARTS = 2
  * shared, otherwise by hand (each phone with the same list picks the same count and its part).
  */
 @Composable
-fun SplitDialog(session: Session, total: Int, onDismiss: () -> Unit) {
+fun SplitDialog(
+    session: Session,
+    total: Int,
+    places: List<Place> = emptyList(),
+    products: Map<String, Product> = emptyMap(),
+    onDismiss: () -> Unit,
+) {
     val sync by Sync.state.collectAsState()
     val team = sync.team
     if (sync.sessionId == session.id && team.size > 1) {
@@ -46,15 +58,21 @@ fun SplitDialog(session: Session, total: Int, onDismiss: () -> Unit) {
             team = team,
             meId = sync.me?.id,
             total = total,
+            kbtTotal = BulkSplit.kbtCount(places, products),
             initial = initialPlan(session, team),
             confirmText = "Разделить",
             noSplitText = if (session.splitParts > 1) "Отменить деление" else "Не делить",
             intro = "Каждый телефон покажет в 1С только свою часть кодов. Делите, когда все места уже отсканированы.",
-            onConfirm = { plan -> App.instance.scope.launch { Sync.applySplit(plan) }; onDismiss() },
+            onConfirm = { plan, codesFirst, balanceKbt ->
+                App.instance.prefs.codesFirst = codesFirst
+                App.instance.prefs.balanceKbt = balanceKbt
+                App.instance.scope.launch { Sync.applySplit(plan, codesFirst, balanceKbt) }
+                onDismiss()
+            },
             onDismiss = onDismiss,
         )
     } else {
-        ManualSplitDialog(session, total, onDismiss)
+        ManualSplitDialog(session, total, places, products, onDismiss)
     }
 }
 
@@ -64,9 +82,19 @@ fun initialPlan(session: Session, team: List<Member>): SplitPlan =
 
 /** Split without a link between the phones: the same choice is made on every phone. */
 @Composable
-private fun ManualSplitDialog(session: Session, total: Int, onDismiss: () -> Unit) {
+private fun ManualSplitDialog(
+    session: Session,
+    total: Int,
+    places: List<Place>,
+    products: Map<String, Product>,
+    onDismiss: () -> Unit,
+) {
+    val prefs = App.instance.prefs
     var parts by remember { mutableStateOf(session.splitParts.takeIf { it > 1 } ?: MANUAL_DEFAULT_PARTS) }
     var mine by remember { mutableStateOf(session.myPart.takeIf { it in 1..parts } ?: 1) }
+    var codesFirst by remember { mutableStateOf(prefs.codesFirst) }
+    var balanceKbt by remember { mutableStateOf(prefs.balanceKbt) }
+    val kbtTotal = remember(places, products) { BulkSplit.kbtCount(places, products) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Разделить коды для 1С") },
@@ -82,19 +110,25 @@ private fun ManualSplitDialog(session: Session, total: Int, onDismiss: () -> Uni
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     (1..parts).forEach { k ->
                         val range = SplitPlan.range(k, parts, total)
+                        val label = if (balanceKbt && kbtTotal > 0) "$k\n~${range.count()} м." else "$k\n${range.first}–${range.last}"
                         ChoiceButton(k == mine, Modifier.weight(1f), { mine = k }) {
-                            Text("$k\n${range.first}–${range.last}", fontSize = 12.sp, textAlign = TextAlign.Center)
+                            Text(label, fontSize = 12.sp, textAlign = TextAlign.Center)
                         }
                     }
                 }
+                SplitOptionRow("Сначала с маркировкой / EAN", codesFirst) { codesFirst = it }
+                SplitOptionRow(
+                    if (kbtTotal > 0) "Делить КБТ поровну (найдено: $kbtTotal)" else "Делить КБТ поровну",
+                    balanceKbt,
+                ) { balanceKbt = it }
                 Text(
                     "Всего ${placesCount(total)}, примерно по ${(total + parts - 1) / parts} на телефон. Делите, когда все места уже отсканированы: " +
-                        "на каждом телефоне выберите одинаковое число частей и свою часть.",
+                        "на каждом телефоне выберите одинаковые настройки и свою часть.",
                     fontSize = 12.sp, color = Color.Gray,
                 )
                 if (session.splitParts > 1) {
                     TextButton(onClick = {
-                        App.instance.scope.launch { Repo.split(session.id, 1); Repo.setMyPart(session.id, 0, 0) }
+                        App.instance.scope.launch { Repo.split(session.id, 1, codesFirst, balanceKbt); Repo.setMyPart(session.id, 0, 0) }
                         onDismiss()
                     }) { Text("Отменить деление", color = ProblemRed) }
                 }
@@ -102,12 +136,25 @@ private fun ManualSplitDialog(session: Session, total: Int, onDismiss: () -> Uni
         },
         confirmButton = {
             TextButton(onClick = {
-                App.instance.scope.launch { Repo.split(session.id, parts); Repo.setMyPart(session.id, parts, mine) }
+                prefs.codesFirst = codesFirst
+                prefs.balanceKbt = balanceKbt
+                App.instance.scope.launch {
+                    Repo.split(session.id, parts, codesFirst, balanceKbt)
+                    Repo.setMyPart(session.id, parts, mine)
+                }
                 onDismiss()
             }) { Text("Разделить") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
     )
+}
+
+@Composable
+internal fun SplitOptionRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, fontSize = TextSizes.Small, modifier = Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
 }
 
 @Composable

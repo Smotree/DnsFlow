@@ -51,6 +51,7 @@ import ru.dnsflow.app.App
 import ru.dnsflow.app.data.Codes
 import ru.dnsflow.app.data.Pieces
 import ru.dnsflow.app.data.Place
+import ru.dnsflow.app.data.PlaceOrder
 import ru.dnsflow.app.data.Product
 import ru.dnsflow.app.data.Repo
 import androidx.compose.runtime.setValue
@@ -111,7 +112,10 @@ fun ReviewScreen(
     var frozen by remember { mutableStateOf<List<Place>?>(null) }
     LaunchedEffect(livePlaces, activePart) {
         val pk = activePart ?: return@LaunchedEffect
-        if (frozen == null && livePlaces != null) frozen = livePlaces!!.filter { pk == 0 || it.part == pk }
+        if (frozen == null && livePlaces != null) {
+            val filtered = livePlaces!!.filter { pk == 0 || it.part == pk }
+            frozen = PlaceOrder.sort(filtered, prefs.codesFirst)
+        }
     }
     val placesById = remember(frozen, livePlaces) {
         (frozen.orEmpty() + livePlaces.orEmpty()).associateBy { it.id }
@@ -260,7 +264,8 @@ fun ReviewScreen(
                                 return@Button
                             }
                             val id = order[index].id
-                            coroutines.launch { Repo.setVerified(id) }
+                            // Use app scope so leaving right after tapping "Готово" never cancels saving verified=true.
+                            app.scope.launch { Repo.setVerified(id) }
                             index++
                         },
                         modifier = Modifier.weight(Dimens.NEXT_BUTTON_WEIGHT).height(Dimens.StepButtonHeight),

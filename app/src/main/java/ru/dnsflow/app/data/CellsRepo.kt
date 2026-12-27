@@ -1,0 +1,265 @@
+package ru.dnsflow.app.data
+
+import androidx.room.withTransaction
+import kotlinx.coroutines.flow.Flow
+import ru.dnsflow.app.App
+
+/**
+ * Repository for the "Ячейки" module.
+ *
+ * Offline-first: every change writes instantly to Room and queues a debounced batch push to the
+ * free Google Sheets + Apps Script bridge via [CellsCloudSync].
+ */
+object CellsRepo {
+    private val app get() = App.instance
+    private val dao get() = app.dao
+    private fun now() = System.currentTimeMillis()
+    private fun author() = app.prefs.deviceName
+
+    fun placements(): Flow<List<CellPlacement>> = dao.activeCellPlacements()
+    fun cells(): Flow<List<StorageCell>> = dao.storageCells()
+
+    suspend fun findForProduct(codeOrEan: String): List<CellPlacement> {
+        val clean = codeOrEan.trim()
+        if (clean.isEmpty()) return emptyList()
+        return dao.placementsForProduct(clean)
+    }
+
+    /** Looks up strictly by the 7-digit DNS product code ("локальник") — used by the "Где?" overlay. */
+    suspend fun findByLocalCode(productCode: String): List<CellPlacement> {
+        val clean = productCode.filter(Char::isDigit)
+        if (clean.isEmpty()) return emptyList()
+        return dao.placementsByCode(clean)
+    }
+
+    /** Once `DnsLookup` resolves an EAN to its 7-digit DNS product code, backfill matching cells. */
+    suspend fun promoteEanToProductCode(ean: String, code: String, name: String?) {
+        val firstCode = code.substringBefore(" / ").filter(Char::isDigit)
+        if (firstCode.length !in 6..8) return
+        val rows = dao.placementsByEan(ean)
+        if (rows.isEmpty()) return
+        val t = now()
+        val dirty = mutableListOf<CellPlacement>()
+        app.db.withTransaction {
+            rows.forEach { row ->
+                if (row.productCode.isBlank() || (row.productName.isBlank() && !name.isNullOrBlank())) {
+                    val newCode = row.productCode.ifBlank { firstCode }
+                    val newKey = if (row.productCode.isBlank()) firstCode else row.productKey
+                    if (newKey != row.productKey) {
+                        // Tombstone the old EAN-keyed row so other phones remove it cleanly.
+                        val oldTombstone = row.copy(deleted = true, updatedAt = t, updatedBy = author())
+                        dao.updateCellPlacement(oldTombstone)
+                        dirty += oldTombstone
+                        val replacement = row.copy(
+                            id = 0,
+                            productKey = newKey,
+                            productCode = newCode,
+                            productName = row.productName.ifBlank { name.orEmpty() },
+                            updatedAt = t,
+                            updatedBy = author(),
+                            deleted = false,
+                        )
+                        val newId = dao.insertCellPlacement(replacement)
+                        dirty += replacement.copy(id = newId)
+                    } else {
+                        val updated = row.copy(
+                            productCode = newCode,
+                            productName = row.productName.ifBlank { name.orEmpty() },
+                            updatedAt = t,
+                            updatedBy = author(),
+                        )
+                        dao.updateCellPlacement(updated)
+                        dirty += updated
+                    }
+                }
+            }
+        }
+        dirty.forEach { CellsCloudSync.markDirty(it) }
+    }
+
+    /** Backfills any cell rows still missing a 7-digit code from already-cached products. */
+    suspend fun syncMissingCodesFromProducts() {
+        val products = dao.productsOnce().associateBy { it.ean }
+        val missing = dao.activeCellPlacementsOnce().filter { it.productCode.isBlank() && !it.ean.isNullOrBlank() }
+        for (row in missing) {
+            val prod = products[row.ean] ?: continue
+            val code = prod.code
+            if (!code.isNullOrBlank()) {
+                promoteEanToProductCode(row.ean!!, code, prod.name)
+            }
+        }
+    }
+
+    suspend fun ensureCells(codes: List<String>, label: String = "") {
+        val t = now()
+        val entities = codes.mapNotNull { raw ->
+            val code = CellCodes.normalize(raw)
+            val zone = StorageZone.fromCellCode(code) ?: return@mapNotNull null
+            StorageCell(code = code, zone = zone.name, label = label.trim(), createdAt = t)
+        }
+        if (entities.isNotEmpty()) {
+            dao.upsertStorageCells(entities)
+            CellsCloudSync.schedulePush()
+        }
+    }
+
+    suspend fun deleteCell(code: String) {
+        dao.deleteStorageCell(CellCodes.normalize(code))
+    }
+
+    /**
+     * Places a product (or empty box / доп. склад) into [cellCode].
+     * When [incrementQty] is true and the exact same `(productKey, cellCode, kind)` exists,
+     * increments `qty` instead of overwriting it.
+     */
+    suspend fun placeInCell(
+        productCode: String,
+        ean: String?,
+        productName: String,
+        cellCode: String,
+        kind: CellKind,
+        note: String = "",
+        incrementQty: Boolean = false,
+        qtyOverride: Int? = null,
+    ): CellPlacement {
+        val normCell = CellCodes.normalize(cellCode)
+        val zone = StorageZone.fromCellCode(normCell) ?: StorageZone.WAREHOUSE
+        val key = productCode.trim().ifBlank { ean.orEmpty().trim() }
+        val t = now()
+        val dirty = mutableListOf<CellPlacement>()
+        val result = app.db.withTransaction {
+            dao.upsertStorageCells(listOf(StorageCell(code = normCell, zone = zone.name, createdAt = t)))
+            val existing = dao.placementsForProduct(key)
+            if (kind == CellKind.PRODUCT) {
+                existing.filter { it.notInCell }.forEach {
+                    val tomb = it.copy(deleted = true, updatedAt = t, updatedBy = author())
+                    dao.updateCellPlacement(tomb)
+                    dirty += tomb
+                }
+            }
+            val same = existing.firstOrNull { !it.notInCell && it.cellCode == normCell && it.kind == kind.name }
+            if (same != null) {
+                val nextQty = when {
+                    qtyOverride != null -> qtyOverride.coerceAtLeast(1)
+                    incrementQty -> same.qty + 1
+                    else -> same.qty
+                }
+                val updated = same.copy(
+                    productCode = productCode.trim().ifBlank { same.productCode },
+                    ean = ean ?: same.ean,
+                    productName = productName.trim().ifBlank { same.productName },
+                    zone = zone.name,
+                    qty = nextQty,
+                    note = note.trim(),
+                    updatedBy = author(),
+                    updatedAt = t,
+                    deleted = false,
+                )
+                dao.updateCellPlacement(updated)
+                dirty += updated
+                updated
+            } else {
+                val row = CellPlacement(
+                    productKey = key,
+                    productCode = productCode.trim(),
+                    ean = ean,
+                    productName = productName.trim(),
+                    cellCode = normCell,
+                    zone = zone.name,
+                    kind = kind.name,
+                    qty = (qtyOverride ?: 1).coerceAtLeast(1),
+                    notInCell = false,
+                    note = note.trim(),
+                    updatedBy = author(),
+                    updatedAt = t,
+                )
+                val id = dao.insertCellPlacement(row)
+                val saved = row.copy(id = id)
+                dirty += saved
+                saved
+            }
+        }
+        dirty.forEach { CellsCloudSync.markDirty(it) }
+        ean?.takeIf { it.isNotBlank() }?.let { app.lookup.request(it) }
+        return result
+    }
+
+    /** Moves an existing placement to [newCellCode] (tombstones the old shelf key so sync stays clean). */
+    suspend fun movePlacement(placementId: Long, newCellCode: String) {
+        val normCell = CellCodes.normalize(newCellCode)
+        val zone = StorageZone.fromCellCode(normCell) ?: StorageZone.WAREHOUSE
+        val t = now()
+        val dirty = mutableListOf<CellPlacement>()
+        app.db.withTransaction {
+            val row = dao.cellPlacement(placementId) ?: return@withTransaction
+            if (!row.notInCell && row.cellCode == normCell) return@withTransaction
+            dao.upsertStorageCells(listOf(StorageCell(code = normCell, zone = zone.name, createdAt = t)))
+            val tomb = row.copy(deleted = true, updatedBy = author(), updatedAt = t)
+            dao.updateCellPlacement(tomb)
+            dirty += tomb
+            val moved = row.copy(
+                id = 0,
+                cellCode = normCell,
+                zone = zone.name,
+                notInCell = false,
+                updatedBy = author(),
+                updatedAt = t,
+                deleted = false,
+            )
+            val newId = dao.insertCellPlacement(moved)
+            dirty += moved.copy(id = newId)
+        }
+        dirty.forEach { CellsCloudSync.markDirty(it) }
+    }
+
+    /** Marks a product as physically not storable in a cell (e.g. bulky appliance, display). */
+    suspend fun markNotInCell(
+        productCode: String,
+        ean: String?,
+        productName: String,
+        note: String = "",
+    ) {
+        val key = productCode.trim().ifBlank { ean.orEmpty().trim() }
+        if (key.isEmpty()) return
+        val t = now()
+        var saved: CellPlacement? = null
+        app.db.withTransaction {
+            val existing = dao.placementsForProduct(key)
+            val already = existing.firstOrNull { it.notInCell }
+            saved = if (already != null) {
+                already.copy(
+                    productCode = productCode.trim().ifBlank { already.productCode },
+                    ean = ean ?: already.ean,
+                    productName = productName.trim().ifBlank { already.productName },
+                    note = note.trim(),
+                    updatedBy = author(),
+                    updatedAt = t,
+                ).also { dao.updateCellPlacement(it) }
+            } else {
+                val row = CellPlacement(
+                    productKey = key,
+                    productCode = productCode.trim(),
+                    ean = ean,
+                    productName = productName.trim(),
+                    cellCode = null,
+                    zone = "",
+                    kind = CellKind.PRODUCT.name,
+                    qty = 1,
+                    notInCell = true,
+                    note = note.trim(),
+                    updatedBy = author(),
+                    updatedAt = t,
+                )
+                row.copy(id = dao.insertCellPlacement(row))
+            }
+        }
+        saved?.let { CellsCloudSync.markDirty(it) }
+    }
+
+    suspend fun removePlacement(id: Long) {
+        val row = dao.cellPlacement(id) ?: return
+        val tomb = row.copy(deleted = true, updatedAt = now(), updatedBy = author())
+        dao.updateCellPlacement(tomb)
+        CellsCloudSync.markDirty(tomb)
+    }
+}

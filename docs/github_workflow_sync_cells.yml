@@ -1,0 +1,78 @@
+name: Sync DnsFlow Cells Snapshot
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Fetch snapshot from Google Apps Script
+        env:
+          CELLS_BRIDGE_URL: ${{ secrets.CELLS_BRIDGE_URL }}
+          CELLS_STORE_KEY: ${{ secrets.CELLS_STORE_KEY }}
+        run: |
+          set -e
+          URL="${CELLS_BRIDGE_URL}?action=snapshot"
+          if [ -n "${CELLS_STORE_KEY}" ]; then
+            URL="${URL}&key=${CELLS_STORE_KEY}"
+          fi
+          curl -fsSL --retry 2 --max-time 25 "${URL}" -o /tmp/candidate.json
+          python3 - <<'PY'
+          import json, sys
+
+          with open('/tmp/candidate.json', 'r', encoding='utf-8') as f:
+              data = json.load(f)
+          if data.get('format') != 'dnsflow-cells-v1' or not isinstance(data.get('placements'), list):
+              print('Invalid snapshot payload; keeping existing cells_snapshot.json')
+              sys.exit(0)
+
+          new_core = {
+              'format': data['format'],
+              'cells': data.get('cells', []),
+              'placements': data.get('placements', []),
+          }
+          try:
+              with open('cells_snapshot.json', 'r', encoding='utf-8') as f:
+                  old = json.load(f)
+              old_core = {
+                  'format': old.get('format'),
+                  'cells': old.get('cells', []),
+                  'placements': old.get('placements', []),
+              }
+          except Exception:
+              old_core = None
+
+          if new_core != old_core:
+              out = {
+                  'format': data['format'],
+                  'exportedAt': data.get('exportedAt', 0),
+                  'cells': data.get('cells', []),
+                  'placements': data.get('placements', []),
+              }
+              with open('cells_snapshot.json', 'w', encoding='utf-8') as f:
+                  json.dump(out, f, ensure_ascii=False, indent=2)
+              print(f"Updated cells_snapshot.json: {len(out['cells'])} cells, {len(out['placements'])} placements")
+          else:
+              print('cells_snapshot.json unchanged')
+          PY
+
+      - name: Commit snapshot if changed
+        run: |
+          git add cells_snapshot.json
+          if git diff --cached --quiet; then
+            echo "Nothing to commit"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Обновление снимка базы ячеек (автосинк)"
+          git push

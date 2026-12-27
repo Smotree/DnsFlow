@@ -42,4 +42,13 @@ class MarkingTest {
     @Test fun ean8Gtin() {
         assertEquals("46012345", Marking.parse("010000004601234521abc")!!.ean)
     }
+
+    @Test fun stripsStrayControlCharsAndDuplicateOrTrailingGs() {
+        val clean = Marking.normalize(first)
+        val dirty = "$gs]d2${gs}${clean.replace("$gs", "$gs$gs")}\u0000\u001E\r\n\uFFFD$gs"
+        assertTrue(Marking.hasStrayChars(dirty))
+        assertEquals(clean, Marking.normalize(dirty))
+        assertFalse(Marking.hasStrayChars(clean))
+        assertEquals(MarkingSamples.FIRST_SERIAL, Marking.parse(dirty)!!.serial)
+    }
 }

@@ -1,0 +1,17 @@
+{
+  "name": "DnsFlow — Склад",
+  "short_name": "DnsFlow",
+  "description": "Поиск товаров в ячейках и отслеживание приёмок для iPhone (0 ₽)",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#F5F5F7",
+  "theme_color": "#FC8507",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

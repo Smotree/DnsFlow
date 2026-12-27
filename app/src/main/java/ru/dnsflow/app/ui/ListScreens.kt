@@ -49,6 +49,7 @@ import kotlinx.coroutines.launch
 import ru.dnsflow.app.App
 import ru.dnsflow.app.data.Place
 import ru.dnsflow.app.data.Repo
+import ru.dnsflow.app.data.SessionParticipants
 import ru.dnsflow.app.export.Export
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
@@ -103,6 +104,11 @@ fun SessionScreen(
                 Stat(if (extra > 0) "мест (+$extra отд.)" else "мест", "${places.size}", Modifier.weight(1f))
                 Stat("в 1С", "${places.count { it.verified }}/${places.size}", Modifier.weight(1f), good = places.isNotEmpty() && places.all { it.verified })
                 Stat("проблем", "${places.count { it.problem && !it.problemResolved }}", Modifier.weight(1f), bad = places.any { it.problem && !it.problemResolved })
+            }
+            session?.let { s ->
+                SessionParticipants.formatLine(SessionParticipants.of(s, places))?.let { line ->
+                    Text(line, fontSize = TextSizes.Small, color = Color(0xFF1565C0), fontWeight = FontWeight.Medium)
+                }
             }
             // Main action.
             val s = session
@@ -193,7 +199,7 @@ fun SessionScreen(
     if (showShare) {
         ShareDialog(sessionId, onDismiss = { showShare = false }, onJoinOther = { openJoin(sessionId) }, onSplit = { showSplit = true })
     }
-    if (showSplit) session?.let { SplitDialog(it, places.size) { showSplit = false } }
+    if (showSplit) session?.let { SplitDialog(it, places.size, places, productMap) { showSplit = false } }
 
     if (confirmDelete) {
         val problems = places.count { it.problem && !it.problemResolved }

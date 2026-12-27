@@ -213,27 +213,33 @@ fun ReceiveScreen(
             handleMark(raw)
             return
         }
+        val localQrCode = if (format == "QR_CODE") ru.dnsflow.app.data.DnsLocalCode.parseQr(raw) else null
         val target = awaitingEanFor
-        if (Codes.isProduct(format)) {
+        if (localQrCode != null || Codes.isProduct(format)) {
             if (target == null) {
-                error("Это штрихкод товара. Сначала сканируйте грузовое место")
+                error("Это код товара. Сначала сканируйте грузовое место")
                 return
             }
+            val effectiveRaw = if (localQrCode != null) {
+                ru.dnsflow.app.data.DnsLocalCode.toEan8(localQrCode) ?: localQrCode
+            } else raw
+            val effectiveFmt = if (localQrCode != null && effectiveRaw.length == 8) "EAN_8" else format
             val forPiece = pieceEan
             scope.launch {
-                if (forPiece) Repo.addExtraEan(target, raw) else Repo.attachEan(target, raw, format)
+                if (forPiece) Repo.addExtraEan(target, effectiveRaw) else Repo.attachEan(target, effectiveRaw, effectiveFmt)
                 awaitingEanFor = null
                 pieceEan = false
                 Feedback.ok(context)
-                val needsMark = !forPiece && raw in markedSet &&
+                val needsMark = !forPiece && effectiveRaw in markedSet &&
                     places.firstOrNull { it.id == target }?.markCode == null
                 when {
-                    forPiece -> info("✓ EAN отдельной части $raw")
+                    forPiece -> info(if (localQrCode != null) "✓ Локальник части $localQrCode" else "✓ EAN отдельной части $effectiveRaw")
                     needsMark -> {
                         askMark(target)
-                        info("✓ EAN $raw привязан. Товар с маркировкой — сканируйте код «Честный знак»")
+                        info("✓ ${if (localQrCode != null) "Локальник $localQrCode" else "EAN $effectiveRaw"} привязан. Сканируйте код «Честный знак»")
                     }
-                    else -> info("✓ EAN $raw привязан")
+                    localQrCode != null -> info("✓ Локальник $localQrCode привязан")
+                    else -> info("✓ EAN $effectiveRaw привязан")
                 }
             }
         } else if (Codes.isPlaceCode(raw, format)) {
@@ -491,6 +497,7 @@ fun ReceiveScreen(
         FinishScanDialog(
             session = current,
             places = places,
+            products = productMap,
             onFinish = { plan ->
                 confirmFinish = false
                 scope.launch {

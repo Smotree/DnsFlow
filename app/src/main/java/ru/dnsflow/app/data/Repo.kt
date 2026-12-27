@@ -40,6 +40,7 @@ object Repo {
         ).let { p -> Merge.Group.entries.fold(p) { q, g -> q.stamp(g, p.updatedAt) } }
         val place = if (existing != null) fresh.also { dao.updatePlace(it) } else fresh.copy(id = dao.insertPlace(fresh))
         Sync.publish(sessionId, listOf(place))
+        AcceptanceCloudSync.markDirty(sessionId)
         return AddResult.Added(place)
     }
 
@@ -57,6 +58,7 @@ object Repo {
     private suspend fun change(placeId: Long, group: Merge.Group, block: (Place) -> Place): Place? {
         val updated = edit(placeId) { block(it).stamp(group, now()) } ?: return null
         Sync.publish(updated.sessionId, listOf(updated))
+        AcceptanceCloudSync.markDirty(updated.sessionId)
         return updated
     }
 
@@ -119,6 +121,34 @@ object Repo {
     suspend fun setVerified(placeId: Long) {
         val updated = edit(placeId) { it.copy(verified = true) } ?: return
         Sync.publish(updated.sessionId, listOf(updated))
+        AcceptanceCloudSync.markDirty(updated.sessionId)
+    }
+
+    /** Marks remaining places (or only this phone's split [part]) as shown in 1C. */
+    suspend fun markAllVerified(sessionId: Long, part: Int = 0) {
+        val updated = app.db.withTransaction {
+            val list = dao.placesOnce(sessionId).filter { !it.verified && (part <= 0 || it.part == part) }
+            list.map { p -> p.copy(verified = true).also { dao.updatePlace(it) } }
+        }
+        if (updated.isNotEmpty()) {
+            Sync.publish(sessionId, updated)
+            AcceptanceCloudSync.markDirty(sessionId, immediate = true)
+        }
+    }
+
+    /** Records connected user/phone names on the acceptance without duplicates. */
+    suspend fun recordParticipants(sessionId: Long, names: Collection<String>) {
+        if (names.isEmpty()) return
+        var changed = false
+        app.db.withTransaction {
+            val s = dao.session(sessionId) ?: return@withTransaction
+            val merged = SessionParticipants.merge(s.participants, names)
+            if (merged != s.participants) {
+                dao.updateSession(s.copy(participants = merged))
+                changed = true
+            }
+        }
+        if (changed) AcceptanceCloudSync.markDirty(sessionId, immediate = true)
     }
 
     /** One more separate piece under the same cargo-place label (an item sent apart from the box). */
@@ -189,16 +219,24 @@ object Repo {
 
     suspend fun renumber(sessionId: Long) = store.renumber(sessionId)
 
-    /** Splits the 1C check into [parts] equal consecutive ranges and pushes it to the other phones. */
-    suspend fun split(sessionId: Long, parts: Int) {
+    /** Splits the 1C check into [parts] balanced parts and pushes it to the other phones. */
+    suspend fun split(
+        sessionId: Long,
+        parts: Int,
+        codesFirst: Boolean = app.prefs.codesFirst,
+        balanceKbt: Boolean = app.prefs.balanceKbt,
+    ) {
         val places = dao.placesOnce(sessionId)
-        val updated = places.mapIndexed { i, p ->
-            val part = if (parts <= 1) 0 else i * parts / places.size + 1
-            p.copy(part = part).stamp(Merge.Group.PART, now())
+        val products = dao.productsOnce().associateBy { it.ean }
+        val assignment = BulkSplit.assignParts(places, products, parts, codesFirst, balanceKbt)
+        val stamp = now()
+        val updated = places.map { p ->
+            p.copy(part = assignment[p.id] ?: 0).stamp(Merge.Group.PART, stamp)
         }
         app.db.withTransaction { updated.forEach { dao.updatePlace(it) } }
         dao.session(sessionId)?.let { dao.updateSession(it.copy(splitParts = if (parts <= 1) 0 else parts)) }
         Sync.publish(sessionId, updated)
+        AcceptanceCloudSync.markDirty(sessionId, immediate = true)
     }
 
     suspend fun setMyPart(sessionId: Long, parts: Int, part: Int) {
@@ -206,15 +244,28 @@ object Repo {
     }
 
     suspend fun finishSession(id: Long) {
-        dao.session(id)?.let { if (it.finishedAt == null) dao.updateSession(it.copy(finishedAt = now())) }
+        dao.session(id)?.let {
+            if (it.finishedAt == null) {
+                dao.updateSession(it.copy(finishedAt = now()))
+                AcceptanceCloudSync.markDirty(id, immediate = true)
+            }
+        }
     }
 
     suspend fun reopenSession(id: Long) {
-        dao.session(id)?.let { dao.updateSession(it.copy(finishedAt = null)) }
+        dao.session(id)?.let {
+            if (it.finishedAt != null) {
+                dao.updateSession(it.copy(finishedAt = null))
+                AcceptanceCloudSync.markDirty(id, immediate = true)
+            }
+        }
     }
 
     suspend fun renameSession(id: Long, title: String) {
-        dao.session(id)?.let { dao.updateSession(it.copy(title = title)) }
+        dao.session(id)?.let {
+            dao.updateSession(it.copy(title = title))
+            AcceptanceCloudSync.markDirty(id, immediate = true)
+        }
     }
 
     /**
@@ -236,8 +287,12 @@ object Repo {
     }
 
     suspend fun deleteSession(id: Long) {
+        val session = dao.session(id)
+        val allPlaces = dao.placesWithDeleted(id)
+        val activeCount = allPlaces.count { !it.deleted }
+        if (session != null) AcceptanceCloudSync.pushDelete(session, activeCount)
         val photos = java.io.File(app.filesDir, "photos")
-        dao.placesWithDeleted(id).flatMap { it.photos.lines() }.filter { it.isNotBlank() }.forEach { java.io.File(photos, it).delete() }
+        allPlaces.flatMap { it.photos.lines() }.filter { it.isNotBlank() }.forEach { java.io.File(photos, it).delete() }
         dao.deletePlacesOf(id)
         dao.deleteSessionRow(id)
     }

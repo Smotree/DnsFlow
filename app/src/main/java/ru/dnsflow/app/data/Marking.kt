@@ -37,10 +37,41 @@ data class Marking(val gtin: String, val serial: String) {
         private const val SYMBOLOGY_ID = "]d2"
 
         /**
-         * The code as stored and drawn: GS1 data with GS between fields, without the reader's
-         * symbology id or the leading FNC1 (read as GS) — the encoder adds that one itself.
+         * The code as stored and drawn: GS1 data with single GS separators between fields,
+         * without reader symbology id ("]d2"), leading/trailing GS, or stray control characters
+         * (CR/LF, NUL, RS, EOT, replacement char) that make 1C show empty squares.
          */
-        fun normalize(raw: String): String = raw.removePrefix(SYMBOLOGY_ID).trimStart(GS)
+        fun normalize(raw: String): String {
+            var s = raw
+            while (true) {
+                val next = s.removePrefix(SYMBOLOGY_ID).trimStart { it == GS || it <= ' ' || it == '\u007F' || it == '\uFFFD' }
+                if (next == s) break
+                s = next
+            }
+            val cleaned = buildString(s.length) {
+                var lastWasGs = false
+                for (c in s) {
+                    when {
+                        c == GS -> if (!lastWasGs) {
+                            append(GS)
+                            lastWasGs = true
+                        }
+                        // Drop stray non-printable control chars and replacement chars; keep printable ASCII.
+                        c < ' ' || c == '\u007F' || c == '\uFFFD' -> Unit
+                        else -> {
+                            append(c)
+                            lastWasGs = false
+                        }
+                    }
+                }
+            }
+            return cleaned.trimEnd(GS, ' ')
+        }
+
+        /** True when [raw] contains stray control characters (other than valid GS separators) or replacement chars. */
+        fun hasStrayChars(raw: String): Boolean =
+            raw.any { (it < ' ' && it != GS) || it == '\u007F' || it == '\uFFFD' } ||
+                raw.contains("$GS$GS") || raw.endsWith(GS)
 
         /** The marking in [raw], or null when it is some other code. */
         fun parse(raw: String): Marking? {

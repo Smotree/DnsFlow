@@ -38,6 +38,17 @@ class CodeEncodingTest {
         assertFalse(hints.containsKey(EncodeHintType.GS1_FORMAT))
     }
 
+    @Test fun dirtyMarkingIsNormalizedBeforeEncoding() {
+        val dirty = "${Marking.GS}]d2${Marking.GS}${stored.replace("${Marking.GS}", "${Marking.GS}${Marking.GS}")}\r\n${Marking.GS}"
+        val matrix = CodeEncoding.encode(dirty, Marking.FORMAT, SIZE, SIZE)!!
+        val result = DataMatrixReader().decode(
+            BinaryBitmap(HybridBinarizer(MatrixSource(matrix))),
+            mapOf(DecodeHintType.PURE_BARCODE to true),
+        )
+        assertEquals(GS1_DATA_MATRIX, result.resultMetadata[ResultMetadataType.SYMBOLOGY_IDENTIFIER])
+        assertEquals(Marking.GS + stored, result.text)
+    }
+
     @Test fun unknownFormatFallsBackToCode128() {
         assertEquals(BarcodeFormat.CODE_128, CodeEncoding.format("NOT_A_FORMAT"))
         assertNotNull(CodeEncoding.encode("229096409", "NOT_A_FORMAT", SIZE, SIZE / 2))

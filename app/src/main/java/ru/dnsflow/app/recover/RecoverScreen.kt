@@ -89,6 +89,8 @@ import java.util.concurrent.atomic.AtomicReference
 
 private val printedFmt = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm:ss")
 private const val AIM = 0.6f
+private const val AUTO_FRAMES = 4
+private const val NO_GRID_RETRY_MS = 1200L
 
 private sealed interface Phase {
     data object Aiming : Phase
@@ -171,9 +173,20 @@ fun RecoverScreen(sessionId: Long, onBack: () -> Unit, onAdded: (placeId: Long) 
 
     // Start by itself once the number is read and enough good frames of the QR are collected.
     LaunchedEffect(numberOk, gridFrames, phase) {
-        if (phase is Phase.Aiming && numberOk && gridFrames >= 5 && !autoTried) {
+        if (phase is Phase.Aiming && numberOk && gridFrames >= AUTO_FRAMES && !autoTried) {
             autoTried = true
             recover()
+        }
+    }
+
+    // Never get stuck on NoGrid: automatically keep scanning for clearer frames without any tap.
+    LaunchedEffect(phase) {
+        if (phase is Phase.NoGrid) {
+            kotlinx.coroutines.delay(NO_GRID_RETRY_MS)
+            if (phase is Phase.NoGrid) {
+                votes.clear(); gridFrames = 0; gridQuality = 0f; autoTried = false
+                phase = Phase.Aiming
+            }
         }
     }
 
@@ -185,11 +198,14 @@ fun RecoverScreen(sessionId: Long, onBack: () -> Unit, onAdded: (placeId: Long) 
             onFrame = { lastFrame.set(it) },
             onGrid = { g -> votes.add(g); gridFrames = votes.count; gridQuality = votes.bestQuality },
             status = when {
-                gridFrames == 0 -> "Ищу QR в рамке…"
-                gridFrames < 5 -> "QR найден: кадров $gridFrames из 5, держите ровно"
+                phase is Phase.Working -> "Восстанавливаю QR…"
+                phase is Phase.NoGrid -> "Не вижу углы QR — держите ровнее, пробую снова…"
+                gridFrames == 0 -> "Наведите на QR — сканирую сам…"
+                gridFrames < AUTO_FRAMES -> "QR найден: кадров $gridFrames из $AUTO_FRAMES, держите ровно"
+                !numberOk -> "QR готов ($gridFrames к.) — жду номер места"
                 else -> "QR найден: $gridFrames кадров, качество ${(gridQuality * 100).toInt()}%"
             },
-            statusOk = gridFrames >= 5,
+            statusOk = gridFrames >= AUTO_FRAMES,
             onNumber = { if (!typed && it != number) number = it },
             onCode = { raw, format ->
                 if (phase is Phase.Aiming || phase is Phase.NoGrid) {
@@ -214,8 +230,8 @@ fun RecoverScreen(sessionId: Long, onBack: () -> Unit, onAdded: (placeId: Long) 
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Text(
-                        "2. Наведите рамку на остатки QR так, чтобы были видны угловые квадраты, и подержите пару секунд — " +
-                            "восстановление начнётся само, когда наберётся 5 чётких кадров.",
+                        "2. Просто наведите рамку на остатки QR (должны быть видны угловые квадраты) — " +
+                            "нажимать ничего не нужно, восстановление запустится само на $AUTO_FRAMES чётких кадрах.",
                         fontSize = 14.sp,
                     )
                     Text("Этикетка напечатана за последние:", fontSize = 13.sp, color = Color.Gray)
@@ -232,18 +248,16 @@ fun RecoverScreen(sessionId: Long, onBack: () -> Unit, onAdded: (placeId: Long) 
                     }
                     if (ph is Phase.NoGrid) {
                         Text(
-                            "Не нашёл квадрат QR. Поднесите телефон ближе (QR примерно в пол-рамки), держите ровно, " +
-                                "без бликов; должны быть видны угловые квадраты.",
+                            "Не нашёл квадрат QR — пробую ещё раз автоматически. Поднесите телефон ближе (QR примерно в пол-рамки), держите ровно, без бликов.",
                             color = ProblemRed,
                         )
                     }
                     message?.let { Text(it, color = ProblemRed) }
-                    Button(
-                        onClick = { message = null; recover() },
-                        enabled = numberOk,
-                        modifier = Modifier.fillMaxWidth().height(56.dp),
-                    ) { Text("Восстановить QR", fontSize = 17.sp) }
-                    if (ph is Phase.NoGrid && numberOk) {
+                    if (numberOk) {
+                        OutlinedButton(
+                            onClick = { message = null; autoTried = true; recover() },
+                            modifier = Modifier.fillMaxWidth().height(48.dp),
+                        ) { Text("Попробовать сейчас (вручную)", fontSize = 14.sp) }
                         TextButton(onClick = {
                             add(digits.takeLast(9), "CODE_128", "Этикетка повреждена, QR не восстановлен — ввести номер ${digits.takeLast(9)} в 1С вручную")
                         }) { Text("Добавить только по номеру (QR не восстановлен)", color = ProblemRed) }

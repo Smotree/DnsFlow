@@ -36,7 +36,12 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import ru.dnsflow.app.App
 import ru.dnsflow.app.MainActivity
+import ru.dnsflow.app.data.AcceptanceCloudSync
+import ru.dnsflow.app.data.AppModule
+import ru.dnsflow.app.data.CellsCloudSync
 import ru.dnsflow.app.export.Export
+import ru.dnsflow.app.picker.PickerState
+import ru.dnsflow.app.picker.WhereOverlayService
 import ru.dnsflow.app.update.Updater
 import kotlin.system.exitProcess
 
@@ -66,6 +71,173 @@ fun SettingsScreen(onBack: () -> Unit) {
     Column(Modifier.fillMaxSize().background(Color.White)) {
         TopBar("Настройки и данные", onBack = onBack)
         Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp).navigationBarsPadding()) {
+            SectionTitle("Модули и меню")
+            var enabledModules by remember { mutableStateOf(prefs.enabledModules) }
+            var moduleOrder by remember { mutableStateOf(prefs.moduleOrder) }
+            Text(
+                "Скройте лишние разделы или поднимите нужные выше.",
+                fontSize = 12.sp,
+                color = Color.Gray,
+            )
+            moduleOrder.forEachIndexed { idx, mod ->
+                val isOn = mod in enabledModules
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(mod.title, fontSize = 15.sp)
+                        Text(mod.subtitle, fontSize = 12.sp, color = Color.Gray)
+                    }
+                    TextButton(
+                        enabled = idx > 0,
+                        onClick = {
+                            val next = moduleOrder.toMutableList()
+                            next[idx] = next[idx - 1].also { next[idx - 1] = next[idx] }
+                            moduleOrder = next
+                            prefs.moduleOrder = next
+                        },
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp),
+                    ) { Text("↑", fontSize = 18.sp) }
+                    TextButton(
+                        enabled = idx < moduleOrder.lastIndex,
+                        onClick = {
+                            val next = moduleOrder.toMutableList()
+                            next[idx] = next[idx + 1].also { next[idx + 1] = next[idx] }
+                            moduleOrder = next
+                            prefs.moduleOrder = next
+                        },
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp),
+                    ) { Text("↓", fontSize = 18.sp) }
+                    Switch(
+                        checked = isOn,
+                        onCheckedChange = { checked ->
+                            val next = enabledModules.toMutableSet()
+                            if (checked) next += mod else if (next.size > 1) next -= mod
+                            enabledModules = next
+                            prefs.enabledModules = next
+                            if (!checked && mod == AppModule.CELLS) {
+                                PickerState.setWherePinned(false)
+                                PickerState.setDetectedProduct(null)
+                                WhereOverlayService.sync(context)
+                            } else if (checked && mod == AppModule.CELLS) {
+                                PickerState.setWhereDismissedForRun(false)
+                                WhereOverlayService.sync(context)
+                            }
+                        },
+                    )
+                }
+            }
+            Toggle(
+                "Кнопка «Где?» поверх Веб-базы",
+                "Включается сама, пока приложение открыто (если выданы права); окно открывается по нажатию",
+                prefs.overlayWhereEnabled,
+            ) {
+                prefs.overlayWhereEnabled = it
+                if (!it) {
+                    PickerState.setWherePinned(false)
+                    PickerState.setDetectedProduct(null)
+                } else {
+                    PickerState.setWhereDismissedForRun(false)
+                }
+                WhereOverlayService.sync(context)
+            }
+
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            SectionTitle("Общая база «Ячейки» и «Приёмки» (0 ₽)")
+            Text(
+                "Google Таблица + Apps Script (инструкция: docs/CELLS_FREE_DB_SETUP.md). " +
+                    "Все изменения в ячейках и приёмках сохраняются локально и уходят в таблицу фоном; без URL работает только на этом телефоне.",
+                fontSize = 12.sp,
+                color = Color.Gray,
+            )
+            var bridgeUrl by remember { mutableStateOf(prefs.cellsBridgeUrl) }
+            var storeKey by remember { mutableStateOf(prefs.cellsStoreKey) }
+            var mirrorUrl by remember { mutableStateOf(prefs.cellsSnapshotUrl) }
+            val syncStatus by CellsCloudSync.status.collectAsState()
+            var syncMsg by remember { mutableStateOf<String?>(null) }
+            var syncErr by remember { mutableStateOf(false) }
+            OutlinedTextField(
+                value = bridgeUrl,
+                onValueChange = { bridgeUrl = it; prefs.cellsBridgeUrl = it },
+                label = { Text("Адрес Google Apps Script") },
+                placeholder = { Text("https://script.google.com/macros/s/…/exec") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = storeKey,
+                onValueChange = { storeKey = it; prefs.cellsStoreKey = it },
+                label = { Text("Ключ магазина STORE_KEY (необязательно)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = mirrorUrl,
+                onValueChange = { mirrorUrl = it; prefs.cellsSnapshotUrl = it },
+                label = { Text("Резервное зеркало GitHub raw (необязательно)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            val statusLine = syncMsg ?: buildString {
+                if (syncStatus.syncing) append("Синхронизация…")
+                else if (syncStatus.lastError != null) append("Ошибка: ${syncStatus.lastError}")
+                else if (syncStatus.lastOkAt > 0) append("Последний обмен: ${formatTime(syncStatus.lastOkAt)}")
+                if (syncStatus.pendingCount > 0) {
+                    if (isNotEmpty()) append(" · ")
+                    append("в очереди: ${syncStatus.pendingCount}")
+                }
+            }.takeIf { it.isNotBlank() }
+            statusLine?.let {
+                Text(
+                    it,
+                    fontSize = 12.sp,
+                    color = if (syncErr || syncStatus.lastError != null) ProblemRed else OkGreen,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+            OutlinedButton(
+                enabled = !syncStatus.syncing && (bridgeUrl.isNotBlank() || mirrorUrl.isNotBlank()),
+                onClick = {
+                    syncMsg = null
+                    scope.launch {
+                        val res = CellsCloudSync.syncNow(forcePull = true)
+                        res.onSuccess { msg ->
+                            syncErr = false
+                            syncMsg = "✓ $msg"
+                        }.onFailure { err ->
+                            syncErr = true
+                            syncMsg = err.message ?: "Ошибка подключения"
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+            ) {
+                Text(if (syncStatus.syncing) "Синхронизация…" else "Синхронизировать ячейки сейчас")
+            }
+            val accStatus by AcceptanceCloudSync.status.collectAsState()
+            OutlinedButton(
+                enabled = !accStatus.syncing && bridgeUrl.isNotBlank(),
+                onClick = {
+                    syncMsg = null
+                    scope.launch {
+                        AcceptanceCloudSync.pushAllLocal()
+                            .onSuccess { n ->
+                                syncErr = false
+                                syncMsg = "✓ Приёмок выгружено: $n"
+                            }
+                            .onFailure { err ->
+                                syncErr = true
+                                syncMsg = err.message ?: "Ошибка выгрузки приёмок"
+                            }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            ) {
+                Text(if (accStatus.syncing) "Выгрузка приёмок…" else "Выгрузить все локальные приёмки")
+            }
+
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
             SectionTitle("Сканирование")
             Toggle("Предлагать EAN после грузового места", "Можно пропустить кнопкой", prefs.askEan) { prefs.askEan = it }
             Toggle("Звук при скане", null, prefs.sound) { prefs.sound = it }
@@ -95,6 +267,16 @@ fun SettingsScreen(onBack: () -> Unit) {
             SectionTitle("Показ кодов для 1С")
             Toggle("Максимальная яркость", "Сканер 1С лучше читает яркий экран", prefs.reviewBrightness) { prefs.reviewBrightness = it }
             Toggle("Показывать штрихкод EAN под QR места", "Чтобы отсканировать и его в 1С", prefs.reviewShowEan) { prefs.reviewShowEan = it }
+            Toggle(
+                "Сначала места с маркировкой и EAN",
+                "ГМ с кодом маркировки или EAN идут в начале списка и при делении, без них — в конце",
+                prefs.codesFirst,
+            ) { prefs.codesFirst = it }
+            Toggle(
+                "Делить КБТ поровну",
+                "Холодильники, лари, стиралки, плиты/печи и большие ТВ распределяются поровну между частями",
+                prefs.balanceKbt,
+            ) { prefs.balanceKbt = it }
 
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             SectionTitle("Подсказки")

@@ -21,6 +21,8 @@ data class Session(
     /** Shared mode to restore after an app restart: 0 none, 1 this phone hosts, 2 joined [syncHost]. */
     @ColumnInfo(defaultValue = "0") val syncRole: Int = 0,
     @ColumnInfo(defaultValue = "''") val syncHost: String = "",
+    /** Names of connected users/phones in a shared acceptance (newline-separated). */
+    @ColumnInfo(defaultValue = "''") val participants: String = "",
 )
 
 /**
@@ -115,6 +117,7 @@ data class SessionSummary(
     val placeCount: Int,
     val eanCount: Int,
     val problemCount: Int,
+    val verifiedCount: Int = 0,
 )
 
 /** A finished session whose codes were not all shown to 1C yet. */

@@ -18,6 +18,7 @@ interface AppDao {
     // Sessions
     @Insert suspend fun insertSession(s: Session): Long
     @Update suspend fun updateSession(s: Session)
+    @Query("SELECT * FROM sessions ORDER BY createdAt DESC") suspend fun allSessionsOnce(): List<Session>
     @Query("SELECT * FROM sessions WHERE id = :id") suspend fun session(id: Long): Session?
     @Query("SELECT * FROM sessions WHERE id = :id") fun sessionFlow(id: Long): Flow<Session?>
     @Query("SELECT * FROM sessions WHERE finishedAt IS NULL ORDER BY createdAt DESC LIMIT 1")
@@ -30,16 +31,29 @@ interface AppDao {
         """SELECT s.*,
            (SELECT COUNT(*) FROM places p WHERE p.sessionId = s.id AND p.deleted = 0) AS placeCount,
            (SELECT COUNT(*) FROM places p WHERE p.sessionId = s.id AND p.deleted = 0 AND p.ean IS NOT NULL) AS eanCount,
-           (SELECT COUNT(*) FROM places p WHERE p.sessionId = s.id AND p.deleted = 0 AND p.problem = 1) AS problemCount
+           (SELECT COUNT(*) FROM places p WHERE p.sessionId = s.id AND p.deleted = 0 AND p.problem = 1) AS problemCount,
+           (SELECT COUNT(*) FROM places p WHERE p.sessionId = s.id AND p.deleted = 0 AND p.verified = 1) AS verifiedCount
            FROM sessions s ORDER BY s.createdAt DESC"""
     )
     fun sessionSummaries(): Flow<List<SessionSummary>>
 
+    /**
+     * Finished acceptance whose codes have not all been shown to 1C yet.
+     * When split between phones, only this phone's own part counts — otherwise another phone's
+     * unfinished part would pin the card on the home screen forever.
+     */
     @Query(
-        """SELECT s.*, (SELECT COUNT(*) FROM places p WHERE p.sessionId = s.id AND p.deleted = 0 AND p.verified = 0) AS remaining
+        """SELECT s.*,
+           (SELECT COUNT(*) FROM places p
+            WHERE p.sessionId = s.id AND p.deleted = 0 AND p.verified = 0
+              AND (s.splitParts <= 1 OR s.myPart <= 0 OR p.part = s.myPart)) AS remaining
            FROM sessions s
            WHERE s.finishedAt IS NOT NULL
-             AND EXISTS (SELECT 1 FROM places p WHERE p.sessionId = s.id AND p.deleted = 0 AND p.verified = 0)
+             AND EXISTS (
+               SELECT 1 FROM places p
+               WHERE p.sessionId = s.id AND p.deleted = 0 AND p.verified = 0
+                 AND (s.splitParts <= 1 OR s.myPart <= 0 OR p.part = s.myPart)
+             )
            ORDER BY s.finishedAt DESC LIMIT 1"""
     )
     fun pendingCheck(): Flow<PendingCheck?>
@@ -96,9 +110,47 @@ interface AppDao {
     suspend fun markFoundPending()
     @Query("UPDATE products SET status = 'PENDING' WHERE status IN ('ERROR', 'NOT_FOUND')")
     suspend fun markFailedPending()
+
+    // Unclosed transits ("Незакрытые транзиты")
+    @Insert suspend fun insertTransitList(list: TransitList): Long
+    @Query("SELECT * FROM transit_lists ORDER BY updatedAt DESC") fun transitLists(): Flow<List<TransitList>>
+    @Query("SELECT * FROM transit_lists WHERE id = :id") fun transitListFlow(id: Long): Flow<TransitList?>
+    @Query("UPDATE transit_lists SET updatedAt = :at WHERE id = :id") suspend fun touchTransitList(id: Long, at: Long)
+    @Query("DELETE FROM transit_lists WHERE id = :id") suspend fun deleteTransitListRow(id: Long)
+
+    @Insert suspend fun insertTransitItems(items: List<TransitItem>)
+    @Update suspend fun updateTransitItem(item: TransitItem)
+    @Query("SELECT * FROM transit_items WHERE listId = :listId ORDER BY position") fun transitItems(listId: Long): Flow<List<TransitItem>>
+    @Query("SELECT * FROM transit_items ORDER BY listId, position") fun allTransitItems(): Flow<List<TransitItem>>
+    @Query("SELECT COALESCE(MAX(position), 0) FROM transit_items WHERE listId = :listId") suspend fun maxTransitPosition(listId: Long): Int
+    @Query("DELETE FROM transit_items WHERE id = :id") suspend fun deleteTransitItem(id: Long)
+    @Query("DELETE FROM transit_items WHERE listId = :listId") suspend fun deleteTransitItemsOf(listId: Long)
+
+    // Storage cells ("Ячейки")
+    @Upsert suspend fun upsertStorageCells(cells: List<StorageCell>)
+    @Query("SELECT * FROM storage_cells ORDER BY zone, code") fun storageCells(): Flow<List<StorageCell>>
+    @Query("SELECT * FROM storage_cells ORDER BY zone, code") suspend fun storageCellsOnce(): List<StorageCell>
+    @Query("DELETE FROM storage_cells WHERE code = :code") suspend fun deleteStorageCell(code: String)
+
+    @Insert suspend fun insertCellPlacement(p: CellPlacement): Long
+    @Update suspend fun updateCellPlacement(p: CellPlacement)
+    @Query("SELECT * FROM cell_placements WHERE id = :id") suspend fun cellPlacement(id: Long): CellPlacement?
+    @Query("SELECT * FROM cell_placements WHERE deleted = 0 ORDER BY updatedAt DESC") fun activeCellPlacements(): Flow<List<CellPlacement>>
+    @Query("SELECT * FROM cell_placements WHERE deleted = 0") suspend fun activeCellPlacementsOnce(): List<CellPlacement>
+    @Query("SELECT * FROM cell_placements") suspend fun allCellPlacementsWithDeleted(): List<CellPlacement>
+    @Query("SELECT * FROM cell_placements WHERE deleted = 0 AND (productKey = :q OR productCode = :q OR ean = :q) ORDER BY notInCell, zone, cellCode")
+    suspend fun placementsForProduct(q: String): List<CellPlacement>
+    @Query("SELECT * FROM cell_placements WHERE deleted = 0 AND productCode = :code ORDER BY notInCell, zone, cellCode")
+    suspend fun placementsByCode(code: String): List<CellPlacement>
+    @Query("SELECT * FROM cell_placements WHERE deleted = 0 AND ean = :ean")
+    suspend fun placementsByEan(ean: String): List<CellPlacement>
 }
 
-@Database(entities = [Session::class, Place::class, Product::class], version = 10, exportSchema = false)
+@Database(
+    entities = [Session::class, Place::class, Product::class, TransitList::class, TransitItem::class, StorageCell::class, CellPlacement::class],
+    version = 15,
+    exportSchema = false,
+)
 abstract class AppDb : RoomDatabase() {
     abstract fun dao(): AppDao
 
@@ -106,7 +158,9 @@ abstract class AppDb : RoomDatabase() {
         const val NAME = "dnsflow.db"
 
         fun open(context: Context): AppDb =
-            Room.databaseBuilder(context, AppDb::class.java, NAME).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10).build()
+            Room.databaseBuilder(context, AppDb::class.java, NAME)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15)
+                .build()
 
         private val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -175,6 +229,119 @@ abstract class AppDb : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE places ADD COLUMN comment TEXT NOT NULL DEFAULT ''")
                 db.execSQL("ALTER TABLE places ADD COLUMN commentAt INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        /** 2.11: standalone tables for "Набор с приема" and "Незакрытые транзиты". */
+        private val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS pick_lists (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        title TEXT NOT NULL,
+                        orderNumber TEXT NOT NULL DEFAULT '',
+                        createdAt INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL
+                    )"""
+                )
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS pick_items (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        listId INTEGER NOT NULL,
+                        position INTEGER NOT NULL,
+                        code TEXT NOT NULL,
+                        name TEXT NOT NULL DEFAULT '',
+                        cell TEXT NOT NULL DEFAULT '',
+                        picked INTEGER NOT NULL DEFAULT 0,
+                        missing INTEGER NOT NULL DEFAULT 0,
+                        comment TEXT NOT NULL DEFAULT '',
+                        updatedAt INTEGER NOT NULL
+                    )"""
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_pick_items_listId ON pick_items(listId)")
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS transit_lists (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        title TEXT NOT NULL,
+                        createdAt INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL
+                    )"""
+                )
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS transit_items (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        listId INTEGER NOT NULL,
+                        position INTEGER NOT NULL,
+                        placeNumber TEXT NOT NULL,
+                        productCode TEXT NOT NULL DEFAULT '',
+                        name TEXT NOT NULL DEFAULT '',
+                        matchedRaw TEXT,
+                        matchedFormat TEXT,
+                        ean TEXT,
+                        eanFormat TEXT,
+                        markCode TEXT,
+                        found INTEGER NOT NULL DEFAULT 0,
+                        missing INTEGER NOT NULL DEFAULT 0,
+                        comment TEXT NOT NULL DEFAULT '',
+                        updatedAt INTEGER NOT NULL
+                    )"""
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_transit_items_listId ON transit_items(listId)")
+            }
+        }
+
+        /** Picking lists moved into the standalone "Наборщик" overlay app. */
+        private val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DROP TABLE IF EXISTS pick_items")
+                db.execSQL("DROP TABLE IF EXISTS pick_lists")
+            }
+        }
+
+        /** 2.12: "Ячейки" — physical storage zones (Склад / Стекло / Тэнт) and product placements. */
+        private val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS storage_cells (
+                        code TEXT NOT NULL PRIMARY KEY,
+                        zone TEXT NOT NULL,
+                        label TEXT NOT NULL DEFAULT '',
+                        createdAt INTEGER NOT NULL
+                    )"""
+                )
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS cell_placements (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        productKey TEXT NOT NULL,
+                        productCode TEXT NOT NULL DEFAULT '',
+                        ean TEXT,
+                        productName TEXT NOT NULL DEFAULT '',
+                        cellCode TEXT,
+                        zone TEXT NOT NULL DEFAULT '',
+                        kind TEXT NOT NULL DEFAULT 'PRODUCT',
+                        notInCell INTEGER NOT NULL DEFAULT 0,
+                        note TEXT NOT NULL DEFAULT '',
+                        updatedBy TEXT NOT NULL DEFAULT '',
+                        updatedAt INTEGER NOT NULL,
+                        deleted INTEGER NOT NULL DEFAULT 0
+                    )"""
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_cell_placements_productKey ON cell_placements(productKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_cell_placements_cellCode ON cell_placements(cellCode)")
+            }
+        }
+
+        /** 2.13: track item quantity per cell so identical boxes scanned in the same shelf add up. */
+        private val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE cell_placements ADD COLUMN qty INTEGER NOT NULL DEFAULT 1")
+            }
+        }
+
+        /** 2.14: record connected users/phones in each acceptance. */
+        private val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE sessions ADD COLUMN participants TEXT NOT NULL DEFAULT ''")
             }
         }
     }

@@ -29,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import ru.dnsflow.app.App
 import ru.dnsflow.app.sync.Member
 import ru.dnsflow.app.sync.SplitPlan
 
@@ -48,11 +49,15 @@ fun TeamSplitDialog(
     initial: SplitPlan,
     confirmText: String,
     noSplitText: String,
-    onConfirm: (SplitPlan) -> Unit,
+    onConfirm: (SplitPlan, codesFirst: Boolean, balanceKbt: Boolean) -> Unit,
     onDismiss: () -> Unit,
     intro: String? = null,
+    kbtTotal: Int = 0,
 ) {
+    val prefs = App.instance.prefs
     var plan by remember(team) { mutableStateOf(initial.withParts(initial.parts, team)) }
+    var codesFirst by remember { mutableStateOf(prefs.codesFirst) }
+    var balanceKbt by remember { mutableStateOf(prefs.balanceKbt) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
@@ -64,15 +69,24 @@ fun TeamSplitDialog(
                 intro?.let { Text(it, fontSize = TextSizes.Small) }
                 Text("В приёмке телефонов: ${team.size}  ·  мест: $total", fontWeight = FontWeight.Bold, fontSize = TextSizes.Body)
                 PartsStepper(plan.parts) { plan = plan.withParts(it, team) }
+                if (plan.isSplit) {
+                    SplitOptionRow("Сначала с маркировкой / EAN", codesFirst) { codesFirst = it }
+                    SplitOptionRow(
+                        if (kbtTotal > 0) "Делить КБТ поровну (найдено: $kbtTotal)" else "Делить КБТ поровну",
+                        balanceKbt,
+                    ) { balanceKbt = it }
+                }
                 PlanSummary(plan, team, total)
                 HorizontalDivider()
                 team.forEach { member ->
-                    MemberPart(member, isMe = member.id == meId, plan, total) { plan = plan.assign(member.id, it) }
+                    MemberPart(member, isMe = member.id == meId, plan, total, balanceKbt && kbtTotal > 0) {
+                        plan = plan.assign(member.id, it)
+                    }
                 }
             }
         },
         confirmButton = {
-            Button(onClick = { onConfirm(plan) }) { Text(if (plan.isSplit) confirmText else noSplitText) }
+            Button(onClick = { onConfirm(plan, codesFirst, balanceKbt) }) { Text(if (plan.isSplit) confirmText else noSplitText) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
     )
@@ -109,7 +123,7 @@ private fun PlanSummary(plan: SplitPlan, team: List<Member>, total: Int) {
 /** One phone of the team and the part it will show; tap a number to change it. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun MemberPart(member: Member, isMe: Boolean, plan: SplitPlan, total: Int, onPart: (Int) -> Unit) {
+private fun MemberPart(member: Member, isMe: Boolean, plan: SplitPlan, total: Int, kbtBalanced: Boolean, onPart: (Int) -> Unit) {
     val part = plan.partOf(member.id)
     Column(verticalArrangement = Arrangement.spacedBy(Dimens.SmallGap)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -120,7 +134,14 @@ private fun MemberPart(member: Member, isMe: Boolean, plan: SplitPlan, total: In
             )
             if (part > 0) {
                 val range = SplitPlan.range(part, plan.parts, total)
-                Text(if (range.isEmpty()) "нет мест" else "места ${range.first}–${range.last}", fontSize = TextSizes.Caption, color = Color.Gray)
+                Text(
+                    when {
+                        range.isEmpty() -> "нет мест"
+                        kbtBalanced -> "~${range.count()} мест"
+                        else -> "места ${range.first}–${range.last}"
+                    },
+                    fontSize = TextSizes.Caption, color = Color.Gray,
+                )
             }
         }
         if (plan.isSplit) {

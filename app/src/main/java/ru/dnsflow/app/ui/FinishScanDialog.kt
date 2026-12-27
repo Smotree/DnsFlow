@@ -11,7 +11,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import ru.dnsflow.app.App
+import ru.dnsflow.app.data.BulkSplit
 import ru.dnsflow.app.data.Place
+import ru.dnsflow.app.data.Product
 import ru.dnsflow.app.data.Session
 import ru.dnsflow.app.sync.SplitPlan
 import ru.dnsflow.app.sync.Sync
@@ -23,7 +26,13 @@ import ru.dnsflow.app.sync.Sync
  * @param onFinish called with the split to apply first, or null to keep the current one.
  */
 @Composable
-fun FinishScanDialog(session: Session, places: List<Place>, onFinish: (SplitPlan?) -> Unit, onDismiss: () -> Unit) {
+fun FinishScanDialog(
+    session: Session,
+    places: List<Place>,
+    products: Map<String, Product> = emptyMap(),
+    onFinish: (SplitPlan?) -> Unit,
+    onDismiss: () -> Unit,
+) {
     val sync by Sync.state.collectAsState()
     val team = if (sync.sessionId == session.id) sync.team else emptyList()
     val alreadySplit = session.splitParts > 1
@@ -36,12 +45,17 @@ fun FinishScanDialog(session: Session, places: List<Place>, onFinish: (SplitPlan
             team = team,
             meId = sync.me?.id,
             total = places.size,
+            kbtTotal = BulkSplit.kbtCount(places, products),
             initial = initialPlan(session, team),
             confirmText = "Завершить и разделить",
             noSplitText = if (alreadySplit) "Завершить, отменив деление" else "Завершить без деления",
             intro = "$summary Коды для 1С можно сразу разделить между телефонами. " +
                 "Проверьте, что коллеги закончили сканировать: места, добавленные после деления, останутся без части.",
-            onConfirm = { plan -> onFinish(plan.takeIf { it.isSplit || alreadySplit }) },
+            onConfirm = { plan, codesFirst, balanceKbt ->
+                App.instance.prefs.codesFirst = codesFirst
+                App.instance.prefs.balanceKbt = balanceKbt
+                onFinish(plan.takeIf { it.isSplit || alreadySplit })
+            },
             onDismiss = onDismiss,
         )
         return
