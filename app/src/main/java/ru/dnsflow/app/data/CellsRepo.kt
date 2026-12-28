@@ -262,4 +262,80 @@ object CellsRepo {
         dao.updateCellPlacement(tomb)
         CellsCloudSync.markDirty(tomb)
     }
+
+    /**
+     * Decrements [placementId] by 1 (or soft-deletes it when qty reaches 0).
+     * Returns the previous snapshot so the UI can offer an instant 1-tap Undo.
+     */
+    suspend fun decrementOrRemove(placementId: Long): CellPlacement? {
+        val t = now()
+        var previous: CellPlacement? = null
+        var changed: CellPlacement? = null
+        app.db.withTransaction {
+            val row = dao.cellPlacement(placementId) ?: return@withTransaction
+            if (row.deleted) return@withTransaction
+            previous = row
+            changed = if (row.qty > 1) {
+                row.copy(qty = row.qty - 1, updatedAt = t, updatedBy = author())
+            } else {
+                row.copy(deleted = true, updatedAt = t, updatedBy = author())
+            }.also { dao.updateCellPlacement(it) }
+        }
+        changed?.let { CellsCloudSync.markDirty(it) }
+        return previous
+    }
+
+    /** Restores a placement back to its previous [snapshot] (for instant Undo after -1 / Взял). */
+    suspend fun restorePlacement(snapshot: CellPlacement) {
+        val restored = snapshot.copy(deleted = false, updatedAt = now(), updatedBy = author())
+        dao.updateCellPlacement(restored)
+        CellsCloudSync.markDirty(restored)
+    }
+
+    /**
+     * Subtracts 1 unit of a scanned product from [shelf] (used by "Забивка → − Забираем").
+     * Prefers matching [preferredKind], otherwise falls back to any active row of that product on [shelf].
+     * Returns `(previousRow, remainingQty)` or `null` if the product wasn't on that shelf.
+     */
+    suspend fun decrementFromShelf(
+        shelf: String,
+        code: String,
+        ean: String?,
+        preferredKind: CellKind,
+    ): Pair<CellPlacement, Int>? {
+        val normCell = CellCodes.normalize(shelf)
+        val cleanCode = code.trim()
+        val cleanEan = ean?.trim().orEmpty()
+        val t = now()
+        var result: Pair<CellPlacement, Int>? = null
+        var changed: CellPlacement? = null
+        app.db.withTransaction {
+            val onShelf = dao.activeCellPlacementsOnce().filter { !it.notInCell && it.cellCode == normCell }
+            val matches = onShelf.filter { row ->
+                (cleanCode.isNotEmpty() && (row.productCode == cleanCode || row.productKey == cleanCode)) ||
+                    (cleanEan.isNotEmpty() && (row.ean == cleanEan || row.productKey == cleanEan))
+            }
+            val target = matches.firstOrNull { it.kind == preferredKind.name }
+                ?: matches.firstOrNull { it.kind == CellKind.PRODUCT.name }
+                ?: matches.firstOrNull()
+                ?: return@withTransaction
+            val remaining = (target.qty - 1).coerceAtLeast(0)
+            changed = if (remaining > 0) {
+                target.copy(qty = remaining, updatedAt = t, updatedBy = author())
+            } else {
+                target.copy(deleted = true, updatedAt = t, updatedBy = author())
+            }.also { dao.updateCellPlacement(it) }
+            result = target to remaining
+        }
+        changed?.let { CellsCloudSync.markDirty(it) }
+        return result
+    }
+
+    /** Refreshes `updatedAt` to confirm the placement count is still accurate without changing qty. */
+    suspend fun confirmActual(placementId: Long) {
+        val row = dao.cellPlacement(placementId) ?: return
+        val updated = row.copy(updatedAt = now(), updatedBy = author())
+        dao.updateCellPlacement(updated)
+        CellsCloudSync.markDirty(updated)
+    }
 }

@@ -155,8 +155,38 @@
     }
     .step-banner.ean { background: var(--blue); }
     .step-banner.blitz { background: #1B5E20; }
+    .step-banner.blitz-take { background: #C2410C; }
     .step-banner h3 { margin: 0 0 3px; font-size: 16px; }
     .step-banner p { margin: 0; font-size: 13px; opacity: 0.94; }
+    .blitz-mode-seg {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 4px;
+      background: rgba(0,0,0,0.2); border-radius: 11px; padding: 3px; margin: 8px 0 6px;
+    }
+    .blitz-mode-seg button {
+      border: 0; background: transparent; color: rgba(255,255,255,0.88);
+      border-radius: 8px; padding: 8px 6px; font-size: 13px; font-weight: 700; cursor: pointer;
+    }
+    .blitz-mode-seg button.active-add { background: #fff; color: #166534; }
+    .blitz-mode-seg button.active-take { background: #fff; color: #C2410C; }
+    .take-btn {
+      flex: 0 0 auto; border: 1px solid #FECACA; background: #FEF2F2; color: #B91C1C;
+      border-radius: 11px; padding: 9px 13px; min-width: 58px; min-height: 42px;
+      font-size: 14px; font-weight: 800; cursor: pointer; white-space: nowrap;
+    }
+    .take-btn:active { background: #FEE2E2; transform: scale(0.97); }
+    .age-hint { font-size: 11px; color: #6B7280; margin-top: 3px; }
+    .age-hint.old { color: #B45309; font-weight: 600; }
+    .undo-bar {
+      position: fixed; left: 12px; right: 12px; bottom: calc(74px + env(safe-area-inset-bottom)); z-index: 45;
+      background: #1F2937; color: #fff; border-radius: 14px;
+      padding: 10px 12px; display: flex; align-items: center; gap: 10px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.28); font-size: 13px; font-weight: 600;
+    }
+    .undo-bar button {
+      border: 0; background: var(--orange); color: #fff;
+      border-radius: 9px; padding: 7px 11px; font-size: 13px; font-weight: 700;
+      cursor: pointer; white-space: nowrap;
+    }
     .scanner-wrap {
       border-radius: 14px; overflow: hidden; background: #000; margin-bottom: 10px;
     }
@@ -268,12 +298,16 @@
 
       <!-- Забивка (blitz continuous shelf-fill mode) -->
       <div id="cellsBlitzPane" class="hidden">
-        <div class="step-banner blitz">
+        <div class="step-banner blitz" id="blitzBanner">
           <div class="row">
             <h3 class="grow" id="blitzTitle">Шаг 1: выберите или сканируйте ячейку</h3>
             <button id="blitzResetBtn" class="btn secondary sm hidden" type="button">Сброс</button>
           </div>
           <p id="blitzSub">Отсканируйте QR полки (CELL:S-A1-08) или введите код ниже</p>
+          <div class="blitz-mode-seg" id="blitzModeToggle">
+            <button type="button" data-bmode="add" class="active-add">+ Кладём</button>
+            <button type="button" data-bmode="take">− Забираем</button>
+          </div>
           <div class="seg-3" id="blitzKindRow">
             <button class="btn sm" data-bkind="PRODUCT" type="button">Товар</button>
             <button class="btn secondary sm" data-bkind="DOP_STOCK" type="button">Доп. склад</button>
@@ -363,6 +397,11 @@
   </main>
 
   <button id="cellsFab" class="fab hidden" type="button">+ Положить</button>
+
+  <div id="undoBar" class="undo-bar hidden" role="status" aria-live="polite">
+    <span id="undoText" class="grow"></span>
+    <button id="undoBtn" type="button">Отменить</button>
+  </div>
 
   <!-- Нижняя панель навигации -->
   <nav class="bottom-nav" id="bottomNav">
@@ -581,7 +620,11 @@
       cellsSub: "list",
       blitzShelf: null, // { code, zone }
       blitzKind: "PRODUCT",
+      blitzMode: "add", // "add" | "take"
       blitzAdded: 0,
+      blitzTaken: 0,
+      undoSnapshot: null,
+      undoTimer: null,
       editingCellKey: null,
       activeTab: "find",
       // Active acceptance
@@ -750,7 +793,58 @@
     }
 
     // ---- 1. ГДЕ? ----
-    function placementCardHtml(p, clickable = true) {
+    function ageHint(updatedAt) {
+      const ts = Number(updatedAt) || 0;
+      if (!ts) return { text: "", old: false };
+      const days = Math.floor((Date.now() - ts) / 86400000);
+      if (days < 3) return { text: "", old: false };
+      return { text: `обновлено ${days} дн. назад`, old: days >= 7 };
+    }
+
+    function showUndo(label, snapshot) {
+      state.undoSnapshot = { ...snapshot };
+      $("undoText").textContent = label;
+      $("undoBar").classList.remove("hidden");
+      clearTimeout(state.undoTimer);
+      state.undoTimer = setTimeout(() => {
+        state.undoSnapshot = null;
+        $("undoBar").classList.add("hidden");
+      }, 4500);
+    }
+
+    function performUndo() {
+      if (!state.undoSnapshot) return;
+      const snap = { ...state.undoSnapshot };
+      state.undoSnapshot = null;
+      clearTimeout(state.undoTimer);
+      $("undoBar").classList.add("hidden");
+      queueCellUpsert(snap);
+      vibrateOk();
+      setStatus("↩ Действие отменено", "ok");
+    }
+
+    window.takeOne = (encKey, event) => {
+      if (event) event.stopPropagation();
+      const key = decodeURIComponent(encKey);
+      const p = state.placements.find((x) => !x.deleted && x.remoteKey === key);
+      if (!p) return;
+      const snapshot = { ...p };
+      const labelTarget = p.cellCode || "ячейки";
+      const curQty = Number(p.qty) || 1;
+      if (curQty > 1) {
+        const nextQty = curQty - 1;
+        queueCellUpsert({ ...p, qty: nextQty, deleted: false });
+        showUndo(`−1 с ${labelTarget} · осталось ${nextQty} шт.`, snapshot);
+        setStatus(`−1 · ${p.productCode || p.ean || ""} с ${labelTarget} (осталось ${nextQty})`, "ok");
+      } else {
+        queueCellUpsert({ ...p, deleted: true });
+        showUndo(`Убрано с ${labelTarget} · ${p.productCode || p.ean || ""}`.trim(), snapshot);
+        setStatus(`Убрано с ${labelTarget}`, "ok");
+      }
+      vibrateOk();
+    };
+
+    function placementCardHtml(p, clickable = true, showTakeBtn = false) {
       const z = ZONES[p.zone] || p.zone || "СКЛАД";
       const badges = [];
       if (!p.productCode) badges.push(`<span class="badge warn">БЕЗ КОДА</span>`);
@@ -763,11 +857,22 @@
       const meta = [p.productCode || p.ean || "", p.productName || ""].filter(Boolean).join(" · ");
       const onclick = clickable ? `onclick="openCellModal('${esc(encodeURIComponent(p.remoteKey))}')"` : "";
       const cls = !p.productCode ? "card nocode" : "card";
+      const age = ageHint(p.updatedAt);
+      const takeLabel = (Number(p.qty) || 1) > 1 ? "−1" : "Взял";
+      const takeBtn = (showTakeBtn && !p.notInCell)
+        ? `<button type="button" class="take-btn" onclick="takeOne('${esc(encodeURIComponent(p.remoteKey))}', event)">${takeLabel}</button>`
+        : "";
       return `
         <div class="${cls}" style="${clickable ? "cursor:pointer;" : ""}" ${onclick}>
-          <div class="row"><div class="cell-code grow">${title}</div>${badges.join(" ")}</div>
-          <div class="sub">${esc(meta)}</div>
-          ${p.note ? `<div class="sub">💬 ${esc(p.note)}</div>` : ""}
+          <div class="row">
+            <div class="grow">
+              <div class="row"><div class="cell-code grow">${title}</div>${badges.join(" ")}</div>
+              <div class="sub">${esc(meta)}</div>
+              ${p.note ? `<div class="sub">💬 ${esc(p.note)}</div>` : ""}
+              ${age.text ? `<div class="age-hint${age.old ? " old" : ""}">${esc(age.text)}</div>` : ""}
+            </div>
+            ${takeBtn}
+          </div>
         </div>`;
     }
 
@@ -790,7 +895,7 @@
       }
       const totalQty = matches.filter((p) => !p.notInCell && p.kind !== "EMPTY_BOX").reduce((s, p) => s + (p.qty || 1), 0);
       const head = totalQty > 0 ? `<div class="status ok">Всего в ячейках: ${totalQty} шт.</div>` : "";
-      box.innerHTML = head + matches.map((p) => placementCardHtml(p, true)).join("") + quickBar;
+      box.innerHTML = head + matches.map((p) => placementCardHtml(p, true, true)).join("") + quickBar;
     }
 
     window.openNewCellFor = (code) => {
@@ -881,6 +986,18 @@
       else renderBlitzItems();
     }
 
+    function setBlitzMode(mode) {
+      state.blitzMode = mode === "take" ? "take" : "add";
+      document.querySelectorAll("#blitzModeToggle button").forEach((b) => {
+        if (b.dataset.bmode === state.blitzMode) {
+          b.className = state.blitzMode === "take" ? "active-take" : "active-add";
+        } else {
+          b.className = "";
+        }
+      });
+      renderBlitzItems();
+    }
+
     function setBlitzKind(k) {
       state.blitzKind = k;
       document.querySelectorAll("#blitzKindRow button").forEach((b) => {
@@ -890,24 +1007,37 @@
 
     function renderBlitzItems() {
       const sh = state.blitzShelf;
+      const isTake = state.blitzMode === "take";
+      $("blitzBanner").className = isTake ? "step-banner blitz-take" : "step-banner blitz";
+      $("blitzKindRow").classList.toggle("hidden", isTake);
       $("blitzResetBtn").classList.toggle("hidden", !sh);
       if (!sh) {
         $("blitzTitle").textContent = "Шаг 1: выберите или сканируйте ячейку";
-        $("blitzSub").textContent = "Отсканируйте QR полки (CELL:S-A1-08) или нажмите «Полка вручную»";
+        $("blitzSub").textContent = isTake
+          ? "Выберите полку, с которой нужно забрать товар"
+          : "Отсканируйте QR полки (CELL:S-A1-08) или нажмите «Полка вручную»";
         $("blitzShelfItems").innerHTML = `<div class="empty-state">Пока ячейка не выбрана.</div>`;
         return;
       }
-      $("blitzTitle").textContent = `Забивка: ${sh.code} · добавлено: ${state.blitzAdded}`;
-      $("blitzSub").textContent = "Сканируйте товары подряд — одинаковые автоматически суммируются (×2, ×3…)";
+      if (isTake) {
+        $("blitzTitle").textContent = `Забираем: ${sh.code} · взято: ${state.blitzTaken}`;
+        $("blitzSub").textContent = "Сканируйте товар — каждое сканирование спишет 1 шт. с полки";
+      } else {
+        $("blitzTitle").textContent = `Забивка: ${sh.code} · добавлено: ${state.blitzAdded}`;
+        $("blitzSub").textContent = "Сканируйте товары подряд — одинаковые автоматически суммируются (×2, ×3…)";
+      }
       const items = state.placements.filter((p) => !p.deleted && p.cellCode === sh.code);
       $("blitzShelfItems").innerHTML = items.length
-        ? items.map((p) => `
+        ? items.map((p) => {
+            const age = ageHint(p.updatedAt);
+            return `
             <div class="card ${!p.productCode ? "nocode" : ""}">
               <div class="row">
                 <div class="grow">
                   <b>${esc(p.productCode || p.ean || "—")}</b>
                   ${!p.productCode ? `<span class="badge warn">БЕЗ КОДА</span>` : ""}
                   <div class="sub">${esc(p.productName || "Без названия")}</div>
+                  ${age.text ? `<div class="age-hint${age.old ? " old" : ""}">${esc(age.text)}</div>` : ""}
                 </div>
                 <div class="stepper">
                   <button type="button" onclick="stepCellQty('${esc(encodeURIComponent(p.remoteKey))}', -1)">−</button>
@@ -915,20 +1045,24 @@
                   <button type="button" onclick="stepCellQty('${esc(encodeURIComponent(p.remoteKey))}', 1)">+</button>
                 </div>
               </div>
-            </div>`).join("")
-        : `<div class="empty-state">На полке ${esc(sh.code)} пока пусто. Сканируйте товары!</div>`;
+            </div>`;
+          }).join("")
+        : `<div class="empty-state">На полке ${esc(sh.code)} пока пусто. ${isTake ? "Нечего списывать." : "Сканируйте товары!"}</div>`;
     }
 
     window.stepCellQty = (encKey, delta) => {
       const key = decodeURIComponent(encKey);
       const p = state.placements.find((x) => x.remoteKey === key);
       if (!p) return;
+      const snapshot = { ...p };
       const next = (p.qty || 1) + delta;
       if (next <= 0) {
-        if (!confirm("Убрать товар из этой ячейки?")) return;
         queueCellUpsert({ ...p, deleted: true });
+        showUndo(`Убрано с ${p.cellCode || "полки"} · ${p.productCode || p.ean || ""}`.trim(), snapshot);
+        vibrateOk();
       } else {
         queueCellUpsert({ ...p, qty: next });
+        if (delta < 0) showUndo(`−1 с ${p.cellCode || "полки"} · осталось ${next} шт.`, snapshot);
       }
     };
 
@@ -939,8 +1073,9 @@
       if (shelf) {
         state.blitzShelf = shelf;
         state.blitzAdded = 0;
+        state.blitzTaken = 0;
         vibrateOk();
-        setStatus(`✓ Полка ${shelf.code} выбрана — сканируйте товары`, "ok");
+        setStatus(`✓ Полка ${shelf.code} выбрана — ${state.blitzMode === "take" ? "сканируйте что забираем" : "сканируйте товары"}`, "ok");
         renderBlitzItems();
         return;
       }
@@ -954,6 +1089,38 @@
       const productCode = localCode || (is7 ? digits : "");
       const ean = (!localCode && /^\d{8}$|^\d{12,13}$/.test(digits)) ? digits : null;
       const productKey = productCode || ean || text;
+
+      if (state.blitzMode === "take") {
+        const kindOrder = { PRODUCT: 0, DOP_STOCK: 1, EMPTY_BOX: 2 };
+        const candidates = state.placements
+          .filter((p) => !p.deleted && p.cellCode === state.blitzShelf.code && (
+            p.productKey === productKey ||
+            (productCode && String(p.productCode || "") === productCode) ||
+            (ean && String(p.ean || "") === ean)
+          ))
+          .sort((a, b) => (kindOrder[a.kind] ?? 9) - (kindOrder[b.kind] ?? 9));
+        const target = candidates[0];
+        if (!target) {
+          setStatus(`На полке ${state.blitzShelf.code} нет ${productCode || ean || text}`, "err");
+          return;
+        }
+        const snapshot = { ...target };
+        const curQty = Number(target.qty) || 1;
+        state.blitzTaken++;
+        if (curQty > 1) {
+          const nextQty = curQty - 1;
+          queueCellUpsert({ ...target, qty: nextQty, deleted: false });
+          showUndo(`−1 · ${target.productCode || target.ean || productKey} · осталось ${nextQty} шт.`, snapshot);
+          setStatus(`−1 · ${target.productCode || target.ean || productKey} с ${state.blitzShelf.code} (осталось ${nextQty})`, "ok");
+        } else {
+          queueCellUpsert({ ...target, deleted: true });
+          showUndo(`Убрано с ${state.blitzShelf.code} · ${target.productCode || target.ean || productKey}`, snapshot);
+          setStatus(`Убрано · ${target.productCode || target.ean || productKey} с ${state.blitzShelf.code}`, "ok");
+        }
+        vibrateOk();
+        return;
+      }
+
       const rk = `${productKey}|${state.blitzShelf.code}|${state.blitzKind}`;
       const existing = state.placements.find((p) => !p.deleted && p.remoteKey === rk);
       const nextQty = existing ? (existing.qty || 1) + 1 : 1;
@@ -1536,24 +1703,28 @@
         renderCells();
       });
     });
+    document.querySelectorAll("#blitzModeToggle button").forEach((b) => b.addEventListener("click", () => setBlitzMode(b.dataset.bmode)));
     document.querySelectorAll("#blitzKindRow button").forEach((b) => b.addEventListener("click", () => setBlitzKind(b.dataset.bkind)));
+    $("undoBtn").addEventListener("click", performUndo);
     $("shelfFillBtn").addEventListener("click", () => {
       const card = $("shelfContextCard");
       state.blitzShelf = { code: card.dataset.code, zone: card.dataset.zone };
       state.blitzAdded = 0;
+      state.blitzTaken = 0;
       setCellsSub("blitz");
     });
     $("shelfPrintBtn").addEventListener("click", () => {
       const code = $("shelfContextCard").dataset.code;
       printLocalStickers(state.placements.filter((p) => !p.deleted && p.cellCode === code && p.productCode));
     });
-    $("blitzResetBtn").addEventListener("click", () => { state.blitzShelf = null; state.blitzAdded = 0; renderBlitzItems(); });
+    $("blitzResetBtn").addEventListener("click", () => { state.blitzShelf = null; state.blitzAdded = 0; state.blitzTaken = 0; renderBlitzItems(); });
     $("blitzPickShelfBtn").addEventListener("click", () => {
       const v = prompt("Введите код ячейки (например S-A1-08, G-A1-01, T-A1-01):", state.blitzShelf ? state.blitzShelf.code : "S-A1-01");
       if (!v) return;
       const code = v.trim().toUpperCase().replace(/^CELL:/, "");
       state.blitzShelf = { code, zone: inferZone(code) };
       state.blitzAdded = 0;
+      state.blitzTaken = 0;
       renderBlitzItems();
     });
     $("blitzCamBtn").addEventListener("click", () => {

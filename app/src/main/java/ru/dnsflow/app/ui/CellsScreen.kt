@@ -163,6 +163,7 @@ fun CellsScreen(
 
     var activeShelf by rememberSaveable { mutableStateOf<String?>(null) }
     var activeKind by remember { mutableStateOf(CellKind.PRODUCT) }
+    var takeAwayMode by rememberSaveable { mutableStateOf(false) }
     var scanFeedback by remember { mutableStateOf("Наведите рамку на QR полки") }
     var scanFeedbackError by remember { mutableStateOf(false) }
     var scanFeedbackOk by remember { mutableStateOf(false) }
@@ -220,6 +221,18 @@ fun CellsScreen(
 
     fun placeIntoActiveShelf(shelf: String, code: String, ean: String?, name: String) {
         scope.launch {
+            if (takeAwayMode) {
+                val res = CellsRepo.decrementFromShelf(shelf, code, ean, activeKind)
+                val label = code.ifBlank { ean.orEmpty() }
+                if (res == null) {
+                    errMsg("На полке $shelf нет товара $label")
+                } else {
+                    val (_, remaining) = res
+                    val tail = if (remaining > 0) "осталось $remaining шт." else "убрано с полки"
+                    okMsg("−1 · $label · $tail")
+                }
+                return@launch
+            }
             val saved = CellsRepo.placeInCell(
                 productCode = code,
                 ean = ean,
@@ -580,6 +593,7 @@ fun CellsScreen(
                         colors = CardDefaults.cardColors(
                             containerColor = when {
                                 scanFeedbackError -> Color(0xFFFFEBEE)
+                                takeAwayMode && shelf != null -> Color(0xFFFFF3E0)
                                 scanFeedbackOk -> Color(0xFFE8F5E9)
                                 else -> Color.White
                             },
@@ -618,13 +632,30 @@ fun CellsScreen(
                                 }
 
                                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                                    CellKind.entries.forEachIndexed { idx, k ->
-                                        SegmentedButton(
-                                            selected = activeKind == k,
-                                            onClick = { activeKind = k },
-                                            shape = SegmentedButtonDefaults.itemShape(index = idx, count = CellKind.entries.size),
-                                            label = { Text(if (k == CellKind.EMPTY_BOX) "Пустая" else k.title, maxLines = 1, fontSize = 12.sp) },
-                                        )
+                                    SegmentedButton(
+                                        selected = !takeAwayMode,
+                                        onClick = { takeAwayMode = false; scanFeedback = "Режим: кладём на $shelf" },
+                                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                                        label = { Text("+ Кладём", fontWeight = FontWeight.SemiBold, maxLines = 1) },
+                                    )
+                                    SegmentedButton(
+                                        selected = takeAwayMode,
+                                        onClick = { takeAwayMode = true; scanFeedback = "Режим: забираем (−1) с $shelf" },
+                                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                                        label = { Text("− Забираем", fontWeight = FontWeight.SemiBold, maxLines = 1) },
+                                    )
+                                }
+
+                                if (!takeAwayMode) {
+                                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                                        CellKind.entries.forEachIndexed { idx, k ->
+                                            SegmentedButton(
+                                                selected = activeKind == k,
+                                                onClick = { activeKind = k },
+                                                shape = SegmentedButtonDefaults.itemShape(index = idx, count = CellKind.entries.size),
+                                                label = { Text(if (k == CellKind.EMPTY_BOX) "Пустая" else k.title, maxLines = 1, fontSize = 12.sp) },
+                                            )
+                                        }
                                     }
                                 }
                             }

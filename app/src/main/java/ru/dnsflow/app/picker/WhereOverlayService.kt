@@ -26,8 +26,10 @@ import android.widget.Toast
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ru.dnsflow.app.App
 import ru.dnsflow.app.MainActivity
@@ -56,6 +58,9 @@ class WhereOverlayService : Service() {
     private var panelView: View? = null
     private var expanded = false
     private var frozenProduct: DetectedProduct? = null
+    private var undoRow: CellPlacement? = null
+    private var undoLabel: String = ""
+    private var undoTimer: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -220,12 +225,35 @@ class WhereOverlayService : Service() {
     private fun collapsePanel() {
         expanded = false
         frozenProduct = null
+        undoTimer?.cancel()
+        undoRow = null
+        undoLabel = ""
         PickerState.setWherePanelExpanded(false)
         panelView?.let { runCatching { wm.removeView(it) } }
         panelView = null
         backdropView?.let { runCatching { wm.removeView(it) } }
         backdropView = null
         buttonView?.visibility = View.VISIBLE
+    }
+
+    private fun showUndo(prev: CellPlacement, label: String) {
+        undoRow = prev
+        undoLabel = label
+        undoTimer?.cancel()
+        undoTimer = scope.launch {
+            delay(4500L)
+            if (undoRow === prev) {
+                undoRow = null
+                undoLabel = ""
+                if (expanded) refreshPanel(frozenProduct)
+            }
+        }
+    }
+
+    private fun ageHint(updatedAt: Long): String? {
+        if (updatedAt <= 0L) return null
+        val days = (System.currentTimeMillis() - updatedAt) / (24L * 60 * 60 * 1000)
+        return if (days >= 3) "обновлено $days дн. назад" else null
     }
 
     private fun refreshPanel(product: DetectedProduct?) {
@@ -301,14 +329,24 @@ class WhereOverlayService : Service() {
                 val rows = CellsRepo.findByLocalCode(product.code)
                 if (!expanded || panelView !== panel) return@launch
                 listBox.removeAllViews()
+                // Undo strip right at the top when the worker just tapped "-1" / "Взял".
+                val pendingUndo = undoRow
+                if (pendingUndo != null) {
+                    listBox.addView(undoBanner(pendingUndo, undoLabel, product))
+                }
                 if (rows.isEmpty()) {
                     listBox.addView(infoText("Пока не размещён ни в одной ячейке."))
                 } else {
-                    val totalInCells = rows.filter { !it.notInCell && it.kind != CellKind.EMPTY_BOX.name }.sumOf { it.qty }
-                    if (totalInCells > 0) {
+                    val regularQty = rows.filter { !it.notInCell && it.kind == CellKind.PRODUCT.name }.sumOf { it.qty }
+                    val dopQty = rows.filter { !it.notInCell && it.kind == CellKind.DOP_STOCK.name }.sumOf { it.qty }
+                    val summaryParts = buildList {
+                        if (regularQty > 0) add("В ячейках: $regularQty шт.")
+                        if (dopQty > 0) add("доп. склад: $dopQty шт.")
+                    }
+                    if (summaryParts.isNotEmpty()) {
                         listBox.addView(
                             TextView(this@WhereOverlayService).apply {
-                                text = "В ячейках: $totalInCells шт."
+                                text = summaryParts.joinToString(" · ")
                                 setTextColor(Color.parseColor("#2E7D32"))
                                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                                 paint.isFakeBoldText = true
@@ -316,7 +354,13 @@ class WhereOverlayService : Service() {
                             }
                         )
                     }
-                    rows.forEach { listBox.addView(placementRow(it)) }
+                    // Highlight discrepancy ONLY on regular stock (DOP_STOCK is excluded from card stock).
+                    val cardTotal = product.cardTotal
+                    if (cardTotal != null && regularQty > cardTotal) {
+                        val displayNote = product.display?.takeIf { it > 0 }?.let { " (витрина: $it)" }.orEmpty()
+                        listBox.addView(mismatchBanner("В ячейках $regularQty шт., по карточке $cardTotal шт.$displayNote — нажмите «−1» где забрали"))
+                    }
+                    rows.forEach { listBox.addView(placementRow(it, product)) }
                 }
             }
         }
@@ -381,10 +425,63 @@ class WhereOverlayService : Service() {
         }
     }
 
-    private fun placementRow(row: CellPlacement): View {
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(10), dp(8), dp(10), dp(8))
+    private fun mismatchBanner(text: String): View = TextView(this).apply {
+        this.text = "⚠ $text"
+        setTextColor(Color.parseColor("#92400E"))
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        paint.isFakeBoldText = true
+        setPadding(dp(10), dp(7), dp(10), dp(7))
+        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            .apply { bottomMargin = dp(6) }
+        background = GradientDrawable().apply {
+            setColor(Color.parseColor("#FEF3C7"))
+            cornerRadius = dp(10).toFloat()
+            setStroke(dp(1), Color.parseColor("#F59E0B"))
+        }
+    }
+
+    private fun undoBanner(prev: CellPlacement, label: String, product: DetectedProduct): View = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(10), dp(6), dp(8), dp(6))
+        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            .apply { bottomMargin = dp(6) }
+        background = GradientDrawable().apply {
+            setColor(Color.parseColor("#263238"))
+            cornerRadius = dp(10).toFloat()
+        }
+        addView(
+            TextView(this@WhereOverlayService).apply {
+                text = label
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+        )
+        addView(
+            TextView(this@WhereOverlayService).apply {
+                text = "Отменить"
+                setTextColor(ORANGE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                paint.isFakeBoldText = true
+                setPadding(dp(8), dp(4), dp(4), dp(4))
+                setOnClickListener {
+                    undoTimer?.cancel()
+                    undoRow = null
+                    scope.launch {
+                        CellsRepo.restorePlacement(prev)
+                        if (expanded) refreshPanel(product)
+                    }
+                }
+            }
+        )
+    }
+
+    private fun placementRow(row: CellPlacement, product: DetectedProduct): View {
+        val outer = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(8), dp(8), dp(8))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
                 .apply { bottomMargin = dp(6) }
             background = GradientDrawable().apply {
@@ -399,15 +496,19 @@ class WhereOverlayService : Service() {
                 cornerRadius = dp(10).toFloat()
             }
         }
+        val info = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(8) }
+        }
         val main = TextView(this).apply {
             text = if (row.notInCell) {
                 "Не хранится в ячейке"
             } else {
                 val zone = StorageZone.fromName(row.zone).title
                 val kind = when (CellKind.fromName(row.kind)) {
-                    CellKind.EMPTY_BOX -> " · пустая коробка"
+                    CellKind.EMPTY_BOX -> " · пустая"
                     CellKind.DOP_STOCK -> " · доп. склад"
-                    CellKind.PRODUCT -> " · товар"
+                    CellKind.PRODUCT -> ""
                 }
                 val qtyPart = if (row.qty > 1) " · ${row.qty} шт." else ""
                 "$zone · ${row.cellCode}$kind$qtyPart"
@@ -416,17 +517,46 @@ class WhereOverlayService : Service() {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             paint.isFakeBoldText = true
         }
-        box.addView(main)
-        if (row.note.isNotBlank()) {
-            box.addView(
+        info.addView(main)
+        val subText = listOfNotNull(row.note.takeIf { it.isNotBlank() }, ageHint(row.updatedAt)).joinToString(" · ")
+        if (subText.isNotBlank()) {
+            info.addView(
                 TextView(this).apply {
-                    text = row.note
+                    text = subText
                     setTextColor(Color.DKGRAY)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
                 }
             )
         }
-        return box
+        outer.addView(info)
+
+        // Big thumb-friendly 1-tap decrement button ("-1" or "Взял" on last unit).
+        if (!row.notInCell) {
+            val isLast = row.qty <= 1
+            val takeBtn = TextView(this).apply {
+                text = if (isLast) "Взял" else "−1"
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                paint.isFakeBoldText = true
+                gravity = Gravity.CENTER
+                minWidth = dp(52)
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+                background = GradientDrawable().apply {
+                    setColor(if (isLast) Color.parseColor("#C62828") else ORANGE)
+                    cornerRadius = dp(10).toFloat()
+                }
+                setOnClickListener {
+                    scope.launch {
+                        val prev = CellsRepo.decrementOrRemove(row.id) ?: return@launch
+                        val msg = if (isLast) "Убрано из ${row.cellCode}" else "−1 из ${row.cellCode} (осталось ${prev.qty - 1})"
+                        showUndo(prev, msg)
+                        if (expanded) refreshPanel(product)
+                    }
+                }
+            }
+            outer.addView(takeBtn)
+        }
+        return outer
     }
 
     private fun infoText(text: String) = TextView(this).apply {
