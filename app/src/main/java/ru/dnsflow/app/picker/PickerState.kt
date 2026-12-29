@@ -34,6 +34,7 @@ object PickerState {
         val wherePinned: Boolean = false,
         val whereDismissedForRun: Boolean = false,
         val wherePanelExpanded: Boolean = false,
+        val webSalesActive: Boolean = false,
         val detectedProduct: DetectedProduct? = null,
         val serviceConnected: Boolean = false,
         val status: String = "Готово",
@@ -64,13 +65,18 @@ object PickerState {
     }
 
     fun setServiceConnected(connected: Boolean) = _state.update {
-        it.copy(serviceConnected = connected, detectedProduct = if (connected) it.detectedProduct else null)
+        it.copy(
+            serviceConnected = connected,
+            webSalesActive = if (connected) it.webSalesActive else false,
+            detectedProduct = if (connected) it.detectedProduct else null,
+        )
     }
 
     fun setPickerOverlayVisible(visible: Boolean) = _state.update { it.copy(pickerOverlayVisible = visible) }
     fun setWherePinned(pinned: Boolean) = _state.update { it.copy(wherePinned = pinned) }
     fun setWhereDismissedForRun(dismissed: Boolean) = _state.update { it.copy(whereDismissedForRun = dismissed) }
     fun setWherePanelExpanded(expanded: Boolean) = _state.update { it.copy(wherePanelExpanded = expanded) }
+    fun setWebSalesActive(active: Boolean) = _state.update { it.copy(webSalesActive = active) }
     fun setDetectedProduct(product: DetectedProduct?) = _state.update { it.copy(detectedProduct = product) }
 
     fun setCollecting(collecting: Boolean, status: String? = null) = _state.update {

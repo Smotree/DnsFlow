@@ -15,8 +15,8 @@ android {
         applicationId = "ru.dnsflow.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 23
-        versionName = "2.12"
+        versionCode = 24
+        versionName = "2.13"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // 64-bit phones only (every phone of the last years): the native ML libraries for each
         // extra CPU type almost double the APK, and updates download over a slow VPN.

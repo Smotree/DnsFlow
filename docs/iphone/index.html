@@ -1775,18 +1775,31 @@
       const kind = notInCell ? "PRODUCT" : kindSel;
       const cellCode = notInCell ? null : ($("cmCell").value.trim().toUpperCase() || null);
       if (!notInCell && !cellCode) { alert("Укажите код ячейки"); return; }
-      // If editing moved the item to another cell/kind, tombstone the old key!
+      // If editing changed code/cell/kind, tombstone the old key and preserve EAN/merge qty!
+      let old = null;
       if (state.editingCellKey) {
-        const old = state.placements.find((x) => x.remoteKey === state.editingCellKey);
-        const newRk = `${productCode || ean || rawCode}|${notInCell ? "NOT_IN_CELL" : cellCode}|${kind}`;
-        if (old && old.remoteKey !== newRk) queueCellUpsert({ ...old, deleted: true });
+        old = state.placements.find((x) => x.remoteKey === state.editingCellKey) || null;
+      }
+      const keptEan = ean || (old ? old.ean : null);
+      const newKey = productCode || keptEan || rawCode;
+      const newRk = `${newKey}|${notInCell ? "NOT_IN_CELL" : cellCode}|${kind}`;
+      let nextQty = Math.max(1, Number($("cmQty").value) || 1);
+      let nextName = $("cmName").value.trim() || (old ? old.productName : "");
+      if (old && old.remoteKey !== newRk) {
+        const existingTarget = state.placements.find((x) => !x.deleted && x.remoteKey === newRk);
+        if (existingTarget) {
+          nextQty = (Number(existingTarget.qty) || 1) + nextQty;
+          if (!nextName && existingTarget.productName) nextName = existingTarget.productName;
+        }
+        queueCellUpsert({ ...old, deleted: true });
       }
       queueCellUpsert({
-        productKey: productCode || ean || rawCode,
-        productCode, ean,
-        productName: $("cmName").value.trim(),
+        productKey: newKey,
+        productCode,
+        ean: keptEan,
+        productName: nextName,
         cellCode, zone: notInCell ? "" : $("cmZone").value,
-        kind, qty: Math.max(1, Number($("cmQty").value) || 1),
+        kind, qty: nextQty,
         notInCell, note: $("cmNote").value.trim(), deleted: false,
       });
       $("cellModal").classList.add("hidden");

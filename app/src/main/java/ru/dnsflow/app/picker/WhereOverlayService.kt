@@ -630,10 +630,12 @@ class WhereOverlayService : Service() {
                 AppModule.CELLS in prefs.enabledModules
         }
 
-        /** True when the "Где?" floating button should currently be alive. */
+        /** True when the "Где?" floating button should currently be alive (only over Веб-база unless pinned). */
         fun shouldRun(context: Context, st: PickerState.Snapshot): Boolean {
             if (!Settings.canDrawOverlays(context)) return false
-            return (canAutoRun(context) && !st.whereDismissedForRun) || st.wherePinned || st.detectedProduct != null
+            if (st.wherePinned) return true
+            if (!canAutoRun(context) || st.whereDismissedForRun) return false
+            return st.webSalesActive || st.detectedProduct != null
         }
 
         /** Starts or stops the "Где?" overlay based on permissions, settings, and active app state. */

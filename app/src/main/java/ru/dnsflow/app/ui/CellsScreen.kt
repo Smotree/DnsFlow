@@ -338,15 +338,15 @@ fun CellsScreen(
                             text = { Text("Печать этикеток (43×25 / 100×70)") },
                             onClick = { menuOpen = false; showLabelsDialog = true },
                         )
-                        val whereShowing = overlayState.wherePinned || (WhereOverlayService.canAutoRun(context) && !overlayState.whereDismissedForRun)
+                        val wherePinned = overlayState.wherePinned
                         DropdownMenuItem(
                             text = {
                                 Text(
                                     when {
                                         !overlayOk -> "Разрешить кнопку «Где?»"
-                                        whereShowing -> "Скрыть кнопку «Где?»"
                                         !overlayState.serviceConnected -> "Включить автопоказ «Где?»"
-                                        else -> "Показать кнопку «Где?»"
+                                        wherePinned -> "Открепить кнопку «Где?»"
+                                        else -> "Показать «Где?» (для теста)"
                                     }
                                 )
                             },
@@ -356,14 +356,13 @@ fun CellsScreen(
                                     !overlayOk -> context.startActivity(
                                         Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
                                     )
-                                    whereShowing -> {
-                                        PickerState.setWherePinned(false)
-                                        PickerState.setWhereDismissedForRun(true)
-                                        WhereOverlayService.sync(context)
-                                    }
                                     !overlayState.serviceConnected -> context.startActivity(
                                         Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
                                     )
+                                    wherePinned -> {
+                                        PickerState.setWherePinned(false)
+                                        WhereOverlayService.sync(context)
+                                    }
                                     else -> {
                                         PickerState.setWhereDismissedForRun(false)
                                         PickerState.setWherePinned(true)
@@ -862,21 +861,20 @@ fun CellsScreen(
             },
             confirmButton = {
                 TextButton(onClick = {
-                    val cleanCode = localCode.trim().ifBlank { row.productKey }
+                    if (!row.notInCell && !CellCodes.isValidManual(newCell)) {
+                        Toast.makeText(context, "Укажите корректный код ячейки (например S-A1-02)", Toast.LENGTH_SHORT).show()
+                        return@TextButton
+                    }
+                    val enteredCode = localCode.filter(Char::isDigit)
                     scope.launch {
-                        if (row.notInCell) {
-                            CellsRepo.markNotInCell(cleanCode, row.ean, resolvedName, note)
-                        } else if (CellCodes.isValidManual(newCell)) {
-                            CellsRepo.placeInCell(
-                                productCode = cleanCode,
-                                ean = row.ean,
-                                productName = resolvedName,
-                                cellCode = newCell,
-                                kind = CellKind.fromName(row.kind),
-                                note = note,
-                                qtyOverride = qty,
-                            )
-                        }
+                        CellsRepo.saveEditedPlacement(
+                            placementId = row.id,
+                            newProductCode = enteredCode,
+                            newProductName = resolvedName,
+                            newCellCode = newCell,
+                            newQty = qty,
+                            newNote = note,
+                        )
                     }
                     editingPlacement = null
                 }) { Text("Сохранить") }

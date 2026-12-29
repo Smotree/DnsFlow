@@ -331,6 +331,119 @@ object CellsRepo {
         return result
     }
 
+    /**
+     * Saves edits made to an existing placement [placementId] in the edit dialog.
+     *
+     * Fixes the bug where assigning a 7-digit code to a "БЕЗ КОДА" row created a duplicate entry
+     * and left the old EAN-keyed row marked "не найден":
+     * - When the canonical key `(productKey, cellCode, kind)` changes (manual code entered, or moved
+     *   to another cell), tombstones the old row so sync deletes it everywhere.
+     * - If an active row with the target key already exists, merges into it (summing qty).
+     * - When a valid 6–8 digit code is entered for an EAN-backed row, updates the local `Product`
+     *   cache to `FOUND` with that code and promotes any sibling "БЕЗ КОДА" rows with the same EAN.
+     * - Leaves `productCode` empty when [newProductCode] is blank (never copies EAN into `productCode`).
+     */
+    suspend fun saveEditedPlacement(
+        placementId: Long,
+        newProductCode: String,
+        newProductName: String,
+        newCellCode: String,
+        newQty: Int,
+        newNote: String,
+    ) {
+        val cleanCode = newProductCode.filter(Char::isDigit)
+        val cleanName = newProductName.trim()
+        val cleanNote = newNote.trim()
+        val safeQty = newQty.coerceAtLeast(1)
+        val t = now()
+        val dirty = mutableListOf<CellPlacement>()
+        var promoteEan: String? = null
+        app.db.withTransaction {
+            val row = dao.cellPlacement(placementId) ?: return@withTransaction
+            val normCell = if (row.notInCell) null else CellCodes.normalize(newCellCode)
+            val newZone = if (row.notInCell) "" else (StorageZone.fromCellCode(normCell.orEmpty())?.name ?: StorageZone.WAREHOUSE.name)
+            val newKey = cleanCode.ifBlank { row.ean.orEmpty().ifBlank { row.productKey } }
+            val sameKey = newKey == row.productKey && normCell == row.cellCode
+
+            if (!row.notInCell && normCell != null) {
+                dao.upsertStorageCells(listOf(StorageCell(code = normCell, zone = newZone, createdAt = t)))
+            }
+
+            if (sameKey) {
+                val updated = row.copy(
+                    productCode = cleanCode,
+                    productName = cleanName.ifBlank { row.productName },
+                    zone = newZone,
+                    qty = safeQty,
+                    note = cleanNote,
+                    updatedBy = author(),
+                    updatedAt = t,
+                    deleted = false,
+                )
+                dao.updateCellPlacement(updated)
+                dirty += updated
+            } else {
+                val tomb = row.copy(deleted = true, updatedBy = author(), updatedAt = t)
+                dao.updateCellPlacement(tomb)
+                dirty += tomb
+
+                val existing = dao.placementsForProduct(newKey).firstOrNull {
+                    it.id != row.id && it.notInCell == row.notInCell && it.cellCode == normCell && it.kind == row.kind
+                }
+                if (existing != null) {
+                    val merged = existing.copy(
+                        productCode = cleanCode.ifBlank { existing.productCode },
+                        ean = existing.ean ?: row.ean,
+                        productName = existing.productName.ifBlank { cleanName.ifBlank { row.productName } },
+                        zone = newZone,
+                        qty = existing.qty + safeQty,
+                        note = cleanNote.ifBlank { existing.note },
+                        updatedBy = author(),
+                        updatedAt = t,
+                        deleted = false,
+                    )
+                    dao.updateCellPlacement(merged)
+                    dirty += merged
+                } else {
+                    val replacement = row.copy(
+                        id = 0,
+                        productKey = newKey,
+                        productCode = cleanCode,
+                        productName = cleanName.ifBlank { row.productName },
+                        cellCode = normCell,
+                        zone = newZone,
+                        qty = safeQty,
+                        note = cleanNote,
+                        updatedBy = author(),
+                        updatedAt = t,
+                        deleted = false,
+                    )
+                    val newId = dao.insertCellPlacement(replacement)
+                    dirty += replacement.copy(id = newId)
+                }
+            }
+
+            if (cleanCode.length in 6..8 && !row.ean.isNullOrBlank()) {
+                val cached = dao.product(row.ean)
+                if (cached == null || cached.status != LookupStatus.FOUND || cached.code.isNullOrBlank()) {
+                    dao.upsertProduct(
+                        (cached ?: Product(ean = row.ean, status = LookupStatus.FOUND)).copy(
+                            status = LookupStatus.FOUND,
+                            code = cleanCode,
+                            name = cached?.name ?: cleanName.ifBlank { row.productName.ifBlank { null } },
+                            updatedAt = t,
+                        ),
+                    )
+                }
+                promoteEan = row.ean
+            }
+        }
+        dirty.forEach { CellsCloudSync.markDirty(it) }
+        promoteEan?.let { ean ->
+            promoteEanToProductCode(ean, cleanCode, cleanName.ifBlank { null })
+        }
+    }
+
     /** Refreshes `updatedAt` to confirm the placement count is still accurate without changing qty. */
     suspend fun confirmActual(placementId: Long) {
         val row = dao.cellPlacement(placementId) ?: return

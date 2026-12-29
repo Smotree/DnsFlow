@@ -31,6 +31,7 @@ class WebSalesAccessibilityService : AccessibilityService() {
     private var lastDetectMs = 0L
 
     private val detectRunnable = Runnable { inspectCurrentWindow() }
+    private val checkForegroundRunnable = Runnable { verifyWebSalesForeground() }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -38,20 +39,40 @@ class WebSalesAccessibilityService : AccessibilityService() {
         PickerState.init(this)
         PickerState.setServiceConnected(true)
         PickerState.setStatus("Готово к работе")
+        val active = isWebSalesStillVisible()
+        PickerState.setWebSalesActive(active)
+        WhereOverlayService.sync(this)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null || collecting) return
         val pkg = event.packageName?.toString() ?: return
-        // Ignore our own overlay windows and keep the product steady while the "Где?" panel is open.
-        if (pkg == packageName) return
+        // Keep the product and button steady while the user reads or taps the "Где?" panel.
         if (PickerState.state.value.wherePanelExpanded) return
-        if (pkg != PickerState.WEBSALES_PACKAGE) {
-            if (PickerState.state.value.detectedProduct != null && !isSystemNoisePackage(pkg) && !isWebSalesStillVisible()) {
-                PickerState.setDetectedProduct(null)
-                WhereOverlayService.sync(this)
+        if (pkg == packageName) {
+            // If user opened our MainActivity (left Веб-база), hide the floating button cleanly.
+            if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+                event.className?.toString()?.endsWith(".MainActivity") == true
+            ) {
+                handler.removeCallbacks(detectRunnable)
+                handler.removeCallbacks(checkForegroundRunnable)
+                hideWhereOverlay()
             }
             return
+        }
+        if (pkg != PickerState.WEBSALES_PACKAGE) {
+            if (!isSystemNoisePackage(pkg) &&
+                (PickerState.state.value.webSalesActive || PickerState.state.value.detectedProduct != null)
+            ) {
+                handler.removeCallbacks(checkForegroundRunnable)
+                handler.postDelayed(checkForegroundRunnable, FOREGROUND_CHECK_DELAY_MS)
+            }
+            return
+        }
+        handler.removeCallbacks(checkForegroundRunnable)
+        if (!PickerState.state.value.webSalesActive) {
+            PickerState.setWebSalesActive(true)
+            WhereOverlayService.sync(this)
         }
         val now = System.currentTimeMillis()
         val delay = if (now - lastDetectMs > DETECT_DEBOUNCE_MS) 80L else DETECT_DEBOUNCE_MS
@@ -59,11 +80,30 @@ class WebSalesAccessibilityService : AccessibilityService() {
         handler.postDelayed(detectRunnable, delay)
     }
 
-    /** True when Веб-база is still the top application window (e.g. during a screenshot toast). */
+    private fun verifyWebSalesForeground() {
+        if (PickerState.state.value.wherePanelExpanded) return
+        if (!isWebSalesStillVisible()) {
+            handler.removeCallbacks(detectRunnable)
+            hideWhereOverlay()
+        }
+    }
+
+    private fun hideWhereOverlay() {
+        val st = PickerState.state.value
+        if (st.webSalesActive || st.detectedProduct != null) {
+            PickerState.setWebSalesActive(false)
+            PickerState.setDetectedProduct(null)
+            WhereOverlayService.sync(this)
+        }
+    }
+
+    /** True when Веб-база is currently shown as an application window (handles split-screen & toasts). */
     private fun isWebSalesStillVisible(): Boolean = runCatching {
-        windows.any { w ->
-            w.type == AccessibilityWindowInfo.TYPE_APPLICATION &&
-                w.root?.packageName?.toString() == PickerState.WEBSALES_PACKAGE
+        val appWindows = windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+        if (appWindows.isNotEmpty()) {
+            appWindows.any { w -> w.root?.packageName?.toString() == PickerState.WEBSALES_PACKAGE }
+        } else {
+            rootInActiveWindow?.packageName?.toString() == PickerState.WEBSALES_PACKAGE
         }
     }.getOrDefault(false)
 
@@ -137,6 +177,7 @@ class WebSalesAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         stopCollecting()
         handler.removeCallbacks(detectRunnable)
+        handler.removeCallbacks(checkForegroundRunnable)
         if (instance === this) instance = null
         PickerState.setServiceConnected(false)
         super.onDestroy()
@@ -419,6 +460,7 @@ class WebSalesAccessibilityService : AccessibilityService() {
     companion object {
         private const val TAG = "WebSalesA11y"
         private const val DETECT_DEBOUNCE_MS = 280L
+        private const val FOREGROUND_CHECK_DELAY_MS = 220L
         private const val MAX_SCAN_NODES = 180
         private const val SCROLL_FRACTION = 0.45f
         private const val SWIPE_DURATION_MS = 580L

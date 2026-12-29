@@ -118,6 +118,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                             prefs.enabledModules = next
                             if (!checked && mod == AppModule.CELLS) {
                                 PickerState.setWherePinned(false)
+                                PickerState.setWebSalesActive(false)
                                 PickerState.setDetectedProduct(null)
                                 WhereOverlayService.sync(context)
                             } else if (checked && mod == AppModule.CELLS) {
@@ -130,12 +131,13 @@ fun SettingsScreen(onBack: () -> Unit) {
             }
             Toggle(
                 "Кнопка «Где?» поверх Веб-базы",
-                "Включается сама, пока приложение открыто (если выданы права); окно открывается по нажатию",
+                "Показывается автоматически, только когда открыта Веб-база (нужны права поверх окон и спец. возможности)",
                 prefs.overlayWhereEnabled,
             ) {
                 prefs.overlayWhereEnabled = it
                 if (!it) {
                     PickerState.setWherePinned(false)
+                    PickerState.setWebSalesActive(false)
                     PickerState.setDetectedProduct(null)
                 } else {
                     PickerState.setWhereDismissedForRun(false)
