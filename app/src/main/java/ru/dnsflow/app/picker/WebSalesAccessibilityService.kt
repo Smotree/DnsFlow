@@ -616,22 +616,70 @@ class WebSalesAccessibilityService : AccessibilityService() {
             PickerState.setStatus("Скопирован ${entry.code} (поле поиска не найдено)")
             return
         }
-        val needsFocus = !field.isFocused
-        if (needsFocus) {
-            val clicked = field.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-            field.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-            if (!clicked) {
-                val r = Rect()
-                field.getBoundsInScreen(r)
-                if (!r.isEmpty) tap(r.centerX().toFloat(), r.centerY().toFloat())
+        val existingText = field.text?.toString().orEmpty()
+        val hintText = field.hintText?.toString().orEmpty()
+        val hasRealText = existingText.isNotBlank() && existingText != hintText
+
+        // If the field already holds another code, tap the clear ("×") button FIRST,
+        // because Flutter drops focus & rebuilds the EditText when clearing!
+        if (hasRealText && existingText != entry.code) {
+            val clearBtn = root?.let { findClearButton(it, field) }
+            if (clearBtn != null && clearBtn.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                handler.postDelayed({
+                    focusFreshFieldAndInsert(entry, snap.autoSearch)
+                }, CLEAR_SETTLE_MS)
+                return
             }
         }
-        // When the field wasn't focused yet, give the app a brief beat to activate the input
-        // before clearing the previous number and inserting the new code.
-        val focusDelay = if (needsFocus) FOCUS_SETTLE_MS else 0L
-        handler.postDelayed({
-            fillAndSearch(field, entry, snap.autoSearch)
-        }, focusDelay)
+        focusAndInsert(field, entry, snap.autoSearch, clearInline = hasRealText && existingText != entry.code)
+    }
+
+    private fun focusFreshFieldAndInsert(entry: PickEntry, autoSearch: Boolean) {
+        val root = findWebSalesRoot() ?: rootInActiveWindow
+        val fresh = root?.let(::findSearchField)
+        if (fresh == null) {
+            PickerState.setStatus("Скопирован ${entry.code} (поле поиска не найдено)")
+            return
+        }
+        val textAfterClear = fresh.text?.toString().orEmpty()
+        val hintAfterClear = fresh.hintText?.toString().orEmpty()
+        val stillDirty = textAfterClear.isNotBlank() && textAfterClear != hintAfterClear && textAfterClear != entry.code
+        focusAndInsert(fresh, entry, autoSearch, clearInline = stillDirty)
+    }
+
+    private fun focusAndInsert(field: AccessibilityNodeInfo, entry: PickEntry, autoSearch: Boolean, clearInline: Boolean) {
+        field.refresh()
+        if (!field.isFocused) {
+            field.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            field.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            field.refresh()
+            if (!field.isFocused) {
+                // Flutter EditText often needs a real tap inside the left side (away from the × clear button).
+                val r = Rect()
+                field.getBoundsInScreen(r)
+                if (!r.isEmpty) {
+                    tap(r.left + r.width() * 0.30f, r.centerY().toFloat())
+                }
+            }
+            handler.postDelayed({
+                val fresh = (findWebSalesRoot() ?: rootInActiveWindow)?.let(::findSearchField) ?: field
+                if (clearInline) {
+                    fresh.performAction(
+                        AccessibilityNodeInfo.ACTION_SET_TEXT,
+                        Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "") },
+                    )
+                }
+                insertCodeAndTrigger(fresh, entry, autoSearch)
+            }, FOCUS_SETTLE_MS)
+            return
+        }
+        if (clearInline) {
+            field.performAction(
+                AccessibilityNodeInfo.ACTION_SET_TEXT,
+                Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "") },
+            )
+        }
+        insertCodeAndTrigger(field, entry, autoSearch)
     }
 
     private fun findWebSalesRoot(): AccessibilityNodeInfo? = runCatching {
@@ -641,31 +689,6 @@ class WebSalesAccessibilityService : AccessibilityService() {
         }?.root
     }.getOrNull()
 
-    private fun fillAndSearch(field: AccessibilityNodeInfo, entry: PickEntry, autoSearch: Boolean) {
-        field.refresh()
-        val existingText = field.text?.toString().orEmpty()
-        val hintText = field.hintText?.toString().orEmpty()
-        val hasRealText = existingText.isNotBlank() && existingText != hintText
-
-        if (hasRealText && existingText != entry.code) {
-            val searchRoot = findWebSalesRoot() ?: rootInActiveWindow
-            val clearBtn = searchRoot?.let { findClearButton(it, field) }
-            if (clearBtn != null && clearBtn.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                handler.postDelayed({
-                    field.refresh()
-                    insertCodeAndTrigger(field, entry, autoSearch)
-                }, CLEAR_SETTLE_MS)
-                return
-            }
-            // Clear explicitly so inputs that ignore/append on SET_TEXT start empty.
-            field.performAction(
-                AccessibilityNodeInfo.ACTION_SET_TEXT,
-                Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "") },
-            )
-        }
-        insertCodeAndTrigger(field, entry, autoSearch)
-    }
-
     private fun insertCodeAndTrigger(field: AccessibilityNodeInfo, entry: PickEntry, autoSearch: Boolean) {
         var inserted = field.performAction(
             AccessibilityNodeInfo.ACTION_SET_TEXT,
@@ -674,8 +697,8 @@ class WebSalesAccessibilityService : AccessibilityService() {
         if (inserted) {
             field.refresh()
             val curText = field.text?.toString().orEmpty()
-            // Some custom/WebView inputs return true from SET_TEXT without updating the displayed value.
-            if (curText.isNotEmpty() && !curText.contains(entry.code) && curText != field.hintText?.toString().orEmpty()) {
+            // Some Flutter/WebView inputs return true from SET_TEXT without updating the value (stays empty or old).
+            if (!curText.contains(entry.code)) {
                 inserted = false
             }
         }
@@ -996,8 +1019,8 @@ class WebSalesAccessibilityService : AccessibilityService() {
         private const val DELETE_DIALOG_WAIT_MS = 320L
         private const val DELETE_AFTER_CONFIRM_MS = 360L
         private const val RETRY_NO_ROOT_MS = 600L
-        private const val FOCUS_SETTLE_MS = 120L
-        private const val CLEAR_SETTLE_MS = 70L
+        private const val FOCUS_SETTLE_MS = 140L
+        private const val CLEAR_SETTLE_MS = 110L
         private const val SEARCH_DELAY_MS = 160L
         private const val MAX_STALLED_SCROLLS = 3
         private const val MIN_ROW_HEIGHT_PX = 24
