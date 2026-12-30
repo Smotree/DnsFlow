@@ -1,7 +1,21 @@
 package ru.dnsflow.app.picker
 
+/** Picking state of one item in the "Наборщик" queue. */
+enum class PickStatus {
+    /** Ready to pick (not yet processed). */
+    PENDING,
+    /** Entered into Веб-база search (assumed picked). */
+    DONE,
+    /** Deferred by the worker (e.g. hasn't arrived on stock yet — retry later). */
+    DEFERRED,
+}
+
 /** One product item read from the "Список для набора" screen of Веб-база. */
-data class PickEntry(val code: String, val name: String)
+data class PickEntry(
+    val code: String,
+    val name: String,
+    val status: PickStatus = PickStatus.PENDING,
+)
 
 /**
  * Pure parser and overlap-stitcher for scrolling lists.
@@ -57,6 +71,35 @@ object ListStitcher {
             }
         }
         return existing + visible
+    }
+
+    /**
+     * Combines a freshly collected scroll list [newlyCollected] with previously deferred items
+     * [previousDeferred] so items waiting on stock are never lost or duplicated across re-scans.
+     *
+     * Matching copies are consumed from [newlyCollected] and kept once inside the `DEFERRED` tail,
+     * preserving duplicate counts (e.g. if 1 copy was deferred and 2 copies appear on screen, 1 stays
+     * `PENDING` and 1 stays `DEFERRED`).
+     */
+    fun mergeWithDeferred(previousDeferred: List<PickEntry>, newlyCollected: List<PickEntry>): List<PickEntry> {
+        if (previousDeferred.isEmpty()) return newlyCollected
+        val defCounts = mutableMapOf<Pair<String, String>, Int>()
+        for (d in previousDeferred) {
+            val k = d.code to d.name
+            defCounts[k] = (defCounts[k] ?: 0) + 1
+        }
+        val freshPending = mutableListOf<PickEntry>()
+        for (item in newlyCollected) {
+            val k = item.code to item.name
+            val left = defCounts[k] ?: 0
+            if (left > 0) {
+                defCounts[k] = left - 1
+            } else {
+                freshPending += item.copy(status = PickStatus.PENDING)
+            }
+        }
+        val deferredTail = previousDeferred.map { it.copy(status = PickStatus.DEFERRED) }
+        return freshPending + deferredTail
     }
 
     private fun matches(a: List<PickEntry>, b: List<PickEntry>): Boolean {

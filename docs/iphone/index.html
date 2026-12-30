@@ -1583,10 +1583,18 @@
     function openReview(startRaw = null) {
       let active = state.places.filter((p) => !p.deleted);
       if (!active.length) { alert("В приёмке пока нет мест."); return; }
-      // Put places with marking/EAN first, without at the end (exact Android PlaceOrder.sort)
-      const withCode = active.filter((p) => p.markCode || p.ean || p.extraEans);
-      const without = active.filter((p) => !(p.markCode || p.ean || p.extraEans));
-      let ordered = [...withCode, ...without];
+      // Exact Android PlaceOrder.rank: clean single-code QR first -> multi-code -> uncoded -> broken/manual GM
+      const placeRank = (p) => {
+        const note = String(p.problemNote || "").toLowerCase();
+        const manualGm = Boolean(p.manual) || note.includes("qr не восстановлен") || (p.format && p.format !== "QR_CODE" && note.includes("в 1с вручную"));
+        if (manualGm) return 3;
+        const hasCode = Boolean(p.markCode || p.ean || p.extraEans);
+        if (!hasCode) return 2;
+        const info = resolvePlaceProduct(p);
+        if (!p.markCode && String(info.code || "").includes(" / ")) return 1;
+        return 0;
+      };
+      let ordered = active.slice().sort((a, b) => placeRank(a) - placeRank(b));
       if (!startRaw && state.splitParts > 1 && state.myPart > 0) {
         const n = ordered.length;
         ordered = ordered.filter((_, i) => Math.floor(i * state.splitParts / n) + 1 === state.myPart);

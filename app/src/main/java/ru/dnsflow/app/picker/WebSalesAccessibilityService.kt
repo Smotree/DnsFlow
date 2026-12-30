@@ -16,6 +16,10 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import ru.dnsflow.app.App
 import ru.dnsflow.app.data.AppModule
+import ru.dnsflow.app.export.Export
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * Single unified AccessibilityService powering both Веб-база integrations:
@@ -29,6 +33,19 @@ class WebSalesAccessibilityService : AccessibilityService() {
     private var collectGen = 0
     private var stalledCount = 0
     private var lastDetectMs = 0L
+    private var collectBuffer: List<PickEntry> = emptyList()
+    private var collectExpectedTotal = 0
+    private var deferredSnapshot: List<PickEntry> = emptyList()
+    // Auto-delete queue for removing picked (DONE) items straight from Веб-база "Набор с приема"
+    private var deleting = false
+    private var deleteGen = 0
+    private var deleteQueue: MutableList<String> = mutableListOf()
+    private var deleteTotal = 0
+    private var deleteDone = 0
+    private var activeDeleteCode: String? = null
+    private var activeDeleteAttempts = 0
+    private var deleteScrollStalls = 0
+    private var deleteScrollResetDone = false
 
     private val detectRunnable = Runnable { inspectCurrentWindow() }
     private val checkForegroundRunnable = Runnable { verifyWebSalesForeground() }
@@ -45,32 +62,32 @@ class WebSalesAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event == null || collecting) return
+        if (event == null || collecting || deleting) return
         val pkg = event.packageName?.toString() ?: return
-        // Keep the product and button steady while the user reads or taps the "Где?" panel.
-        if (PickerState.state.value.wherePanelExpanded) return
+        // Keep the product and button steady while the user reads the "Где?" panel or scans a cell QR.
+        val st = PickerState.state.value
+        if (st.wherePanelExpanded || st.overlayScanActive) return
         if (pkg == packageName) {
-            // If user opened our MainActivity (left Веб-база), hide the floating button cleanly.
-            if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
-                event.className?.toString()?.endsWith(".MainActivity") == true
-            ) {
+            if (st.mainActivityVisible) {
                 handler.removeCallbacks(detectRunnable)
                 handler.removeCallbacks(checkForegroundRunnable)
                 hideWhereOverlay()
-            }
-            return
-        }
-        if (pkg != PickerState.WEBSALES_PACKAGE) {
-            if (!isSystemNoisePackage(pkg) &&
-                (PickerState.state.value.webSalesActive || PickerState.state.value.detectedProduct != null)
-            ) {
+            } else if (st.webSalesActive || st.detectedProduct != null) {
                 handler.removeCallbacks(checkForegroundRunnable)
                 handler.postDelayed(checkForegroundRunnable, FOREGROUND_CHECK_DELAY_MS)
             }
             return
         }
+        if (pkg != PickerState.WEBSALES_PACKAGE) {
+            if (!isSystemNoisePackage(pkg) && (st.webSalesActive || st.detectedProduct != null)) {
+                handler.removeCallbacks(checkForegroundRunnable)
+                handler.postDelayed(checkForegroundRunnable, FOREGROUND_CHECK_DELAY_MS)
+            }
+            return
+        }
+        if (st.mainActivityVisible) return
         handler.removeCallbacks(checkForegroundRunnable)
-        if (!PickerState.state.value.webSalesActive) {
+        if (!st.webSalesActive) {
             PickerState.setWebSalesActive(true)
             WhereOverlayService.sync(this)
         }
@@ -81,7 +98,8 @@ class WebSalesAccessibilityService : AccessibilityService() {
     }
 
     private fun verifyWebSalesForeground() {
-        if (PickerState.state.value.wherePanelExpanded) return
+        val st = PickerState.state.value
+        if (st.wherePanelExpanded || st.overlayScanActive) return
         if (!isWebSalesStillVisible()) {
             handler.removeCallbacks(detectRunnable)
             hideWhereOverlay()
@@ -97,13 +115,21 @@ class WebSalesAccessibilityService : AccessibilityService() {
         }
     }
 
-    /** True when Веб-база is currently shown as an application window (handles split-screen & toasts). */
+    /** True when Веб-база is currently the active application window (handles split-screen & system toasts). */
     private fun isWebSalesStillVisible(): Boolean = runCatching {
+        val st = PickerState.state.value
+        if (st.mainActivityVisible) return@runCatching false
+        val activePkg = rootInActiveWindow?.packageName?.toString()
+        if (activePkg != null && !isSystemNoisePackage(activePkg)) {
+            if (activePkg == PickerState.WEBSALES_PACKAGE) return@runCatching true
+            if (activePkg == packageName && st.overlayScanActive) return@runCatching true
+            return@runCatching false
+        }
         val appWindows = windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
         if (appWindows.isNotEmpty()) {
             appWindows.any { w -> w.root?.packageName?.toString() == PickerState.WEBSALES_PACKAGE }
         } else {
-            rootInActiveWindow?.packageName?.toString() == PickerState.WEBSALES_PACKAGE
+            false
         }
     }.getOrDefault(false)
 
@@ -123,7 +149,7 @@ class WebSalesAccessibilityService : AccessibilityService() {
     private fun inspectCurrentWindow() {
         lastDetectMs = System.currentTimeMillis()
         // Never overwrite or clear the product while the user is actively reading/tapping the panel.
-        if (PickerState.state.value.wherePanelExpanded) return
+        if (PickerState.state.value.wherePanelExpanded || PickerState.state.value.mainActivityVisible) return
         val app = App.instance
         val whereEnabled = app.prefs.overlayWhereEnabled && AppModule.CELLS in app.prefs.enabledModules
         if (!whereEnabled) {
@@ -172,10 +198,12 @@ class WebSalesAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() {
         stopCollecting("Пауза")
+        stopDeleting("Пауза")
     }
 
     override fun onDestroy() {
         stopCollecting()
+        stopDeleting()
         handler.removeCallbacks(detectRunnable)
         handler.removeCallbacks(checkForegroundRunnable)
         if (instance === this) instance = null
@@ -194,23 +222,43 @@ class WebSalesAccessibilityService : AccessibilityService() {
 
     private fun runCollectStep(gen: Int) {
         if (!collecting || gen != collectGen) return
-        val root = rootInActiveWindow
+        val root = findWebSalesRoot() ?: rootInActiveWindow
         if (root == null) {
             PickerState.setStatus("Откройте «Набор с приема»")
             scheduleCollectStep(gen, RETRY_NO_ROOT_MS)
             return
         }
+        val collTotal = findCollectionRowCount(root)
+        if (collTotal > collectExpectedTotal) collectExpectedTotal = collTotal
         val visible = readVisibleItems(root)
-        val prev = PickerState.state.value.items
-        val merged = ListStitcher.stitch(prev, visible)
-        if (merged.size != prev.size) {
-            PickerState.setItems(merged, cursor = 0, status = "Собрано: ${merged.size}")
+        val merged = ListStitcher.stitch(collectBuffer, visible)
+        if (merged.size != collectBuffer.size) {
+            collectBuffer = merged
+            val combined = ListStitcher.mergeWithDeferred(deferredSnapshot, collectBuffer)
+            val keptDef = combined.count { it.status == PickStatus.DEFERRED }
+            val prog = if (collectExpectedTotal > 0) "${collectBuffer.size}/$collectExpectedTotal" else "${collectBuffer.size}"
+            val tail = if (keptDef > 0) " (+⏳$keptDef)" else ""
+            PickerState.setItems(combined, cursor = 0, status = "Собрано: $prog$tail")
             stalledCount = 0
         } else {
             stalledCount++
         }
+        if (collectExpectedTotal > 0 && collectBuffer.size >= collectExpectedTotal) {
+            val keptDef = PickerState.state.value.deferredCount
+            val tail = if (keptDef > 0) " · отложено: $keptDef" else ""
+            stopCollecting("Готово: ${collectBuffer.size}/$collectExpectedTotal$tail")
+            return
+        }
         if (stalledCount >= MAX_STALLED_SCROLLS) {
-            stopCollecting("Готово: собрано ${PickerState.state.value.items.size}")
+            val keptDef = PickerState.state.value.deferredCount
+            val tail = if (keptDef > 0) " · отложено: $keptDef" else ""
+            stopCollecting("Готово: собрано ${collectBuffer.size}$tail")
+            return
+        }
+        // Prefer native ScrollView ACTION_SCROLL_FORWARD (confirmed in Flutter dump) — faster & cleaner!
+        val scrollable = findBestScrollable(root)
+        if (scrollable != null && scrollable.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) {
+            scheduleCollectStep(gen, FAST_SCROLL_SETTLE_MS)
             return
         }
         if (!scrollListSmoothly(root, gen)) {
@@ -219,15 +267,244 @@ class WebSalesAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun findCollectionRowCount(root: AccessibilityNodeInfo): Int {
+        var max = 0
+        fun walk(node: AccessibilityNodeInfo?) {
+            if (node == null || node.packageName?.toString() == packageName) return
+            val rc = node.collectionInfo?.rowCount ?: 0
+            if (rc > max) max = rc
+            for (i in 0 until node.childCount) walk(node.getChild(i))
+        }
+        walk(root)
+        return max
+    }
+
     fun startCollecting() {
+        stopDeleting()
         PickerState.init(this)
         collectGen++
         val gen = collectGen
         collecting = true
         stalledCount = 0
+        collectExpectedTotal = 0
+        // Keep deferred items safely across re-scans so items waiting on stock are never lost.
+        deferredSnapshot = PickerState.state.value.items.filter { it.status == PickStatus.DEFERRED }
+        collectBuffer = emptyList()
         PickerState.setCollecting(true, "Сканирую список…")
         handler.removeCallbacksAndMessages(null)
         scheduleCollectStep(gen, 150L)
+    }
+
+    // ---- Наборщик: auto-delete picked (DONE) items from "Набор с приема" ----
+
+    fun startDeletingDone() {
+        stopCollecting()
+        PickerState.init(this)
+        val targets = PickerState.state.value.items
+            .filter { it.status == PickStatus.DONE }
+            .map { it.code }
+        if (targets.isEmpty()) {
+            PickerState.setStatus("Нет набранных позиций для удаления")
+            return
+        }
+        deleteGen++
+        val gen = deleteGen
+        deleting = true
+        deleteQueue = targets.toMutableList()
+        deleteTotal = targets.size
+        deleteDone = 0
+        activeDeleteCode = null
+        activeDeleteAttempts = 0
+        deleteScrollStalls = 0
+        deleteScrollResetDone = false
+        PickerState.setDeleting(true, "Удаляю 0/$deleteTotal…")
+        handler.removeCallbacksAndMessages(null)
+        scheduleDeleteStep(gen, 150L)
+    }
+
+    fun stopDeleting(status: String? = null) {
+        if (!deleting && status == null) return
+        deleting = false
+        deleteGen++
+        activeDeleteCode = null
+        activeDeleteAttempts = 0
+        handler.removeCallbacksAndMessages(null)
+        val msg = status ?: "Остановлено (удалено $deleteDone/$deleteTotal)"
+        PickerState.setDeleting(false, msg)
+    }
+
+    private fun scheduleDeleteStep(gen: Int, delayMs: Long) {
+        handler.postDelayed({
+            if (!deleting || gen != deleteGen) return@postDelayed
+            runDeleteStep(gen)
+        }, delayMs)
+    }
+
+    private fun runDeleteStep(gen: Int) {
+        if (!deleting || gen != deleteGen) return
+        val root = findWebSalesRoot() ?: rootInActiveWindow
+        if (root == null) {
+            PickerState.setStatus("Откройте «Набор с приема»")
+            scheduleDeleteStep(gen, RETRY_NO_ROOT_MS)
+            return
+        }
+
+        // 1. If confirmation dialog ("Удалить товар <code> из списка?") is open — verify exact code!
+        val dialog = findDeleteConfirmDialog(root)
+        if (dialog != null) {
+            val expected = activeDeleteCode
+            if (expected != null && dialog.code == expected && dialog.confirmBtn.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                deleteQueue.remove(expected)
+                PickerState.removeOneDoneByCode(expected)
+                deleteDone++
+                activeDeleteCode = null
+                activeDeleteAttempts = 0
+                deleteScrollStalls = 0
+                PickerState.setStatus("Удалено: $deleteDone/$deleteTotal ($expected)")
+                if (deleteQueue.isEmpty()) {
+                    stopDeleting("Готово: удалено $deleteDone из Веб-базы")
+                } else {
+                    scheduleDeleteStep(gen, DELETE_AFTER_CONFIRM_MS)
+                }
+            } else {
+                // Safety: never confirm deletion of an unexpected item.
+                dialog.cancelBtn?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                stopDeleting("Отмена: открылось удаление ${dialog.code}, ожидали ${expected ?: "—"}")
+            }
+            return
+        }
+
+        if (deleteQueue.isEmpty()) {
+            stopDeleting("Готово: удалено $deleteDone из Веб-базы")
+            return
+        }
+
+        // 2. If we previously tried swiping activeDeleteCode and the dialog didn't open, retry once or skip.
+        if (activeDeleteCode != null && activeDeleteAttempts >= 2) {
+            val skipped = activeDeleteCode!!
+            deleteQueue.remove(skipped)
+            activeDeleteCode = null
+            activeDeleteAttempts = 0
+            PickerState.setStatus("Пропущен $skipped (не сработало)")
+            scheduleDeleteStep(gen, 150L)
+            return
+        }
+
+        // 3. Look for any queued DONE row currently visible on screen.
+        val visibleRows = findVisibleRowNodes(root)
+        val match = visibleRows.firstOrNull { it.first in deleteQueue }
+        if (match != null) {
+            val (code, node, bounds) = match
+            activeDeleteCode = code
+            activeDeleteAttempts++
+            PickerState.setStatus("Удаляю ${deleteDone + 1}/$deleteTotal: $code")
+            if (activeDeleteAttempts == 1) {
+                swipeRowLeft(bounds) {
+                    scheduleDeleteStep(gen, DELETE_DIALOG_WAIT_MS)
+                }
+            } else {
+                // Attempt 2: try Flutter Dismissible accessibility action
+                node.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                scheduleDeleteStep(gen, DELETE_DIALOG_WAIT_MS)
+            }
+            return
+        }
+
+        // 4. Not visible yet — scroll forward through the list (reset to top once if needed).
+        val scrollable = findBestScrollable(root)
+        if (scrollable != null) {
+            val action = if (deleteScrollStalls >= 3 && !deleteScrollResetDone) {
+                deleteScrollResetDone = true
+                deleteScrollStalls = 0
+                AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+            } else {
+                AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+            }
+            if (scrollable.performAction(action)) {
+                deleteScrollStalls++
+                scheduleDeleteStep(gen, FAST_SCROLL_SETTLE_MS)
+                return
+            }
+        }
+        if (deleteScrollStalls >= 5) {
+            stopDeleting("Удалено $deleteDone/$deleteTotal (не найдено: ${deleteQueue.size})")
+            return
+        }
+        deleteScrollStalls++
+        scheduleDeleteStep(gen, 280L)
+    }
+
+    private data class DeleteDialog(
+        val code: String,
+        val confirmBtn: AccessibilityNodeInfo,
+        val cancelBtn: AccessibilityNodeInfo?,
+    )
+
+    private fun findDeleteConfirmDialog(root: AccessibilityNodeInfo): DeleteDialog? {
+        val re = Regex("""Удалить\s+товар\s+(\d{6,8})\s+из\s+списка""", RegexOption.IGNORE_CASE)
+        var foundCode: String? = null
+        var confirmBtn: AccessibilityNodeInfo? = null
+        var cancelBtn: AccessibilityNodeInfo? = null
+        fun walk(node: AccessibilityNodeInfo?) {
+            if (node == null || node.packageName?.toString() == packageName) return
+            val label = sequenceOf(node.contentDescription?.toString(), node.text?.toString())
+                .filterNotNull()
+                .firstOrNull { it.isNotBlank() }
+                ?.trim()
+            if (label != null) {
+                if (foundCode == null) {
+                    re.find(label)?.groupValues?.getOrNull(1)?.let { foundCode = it }
+                }
+                if (node.isClickable && label.equals("УДАЛИТЬ", ignoreCase = true)) confirmBtn = node
+                if (node.isClickable && label.equals("ОТМЕНА", ignoreCase = true)) cancelBtn = node
+            }
+            for (i in 0 until node.childCount) walk(node.getChild(i))
+        }
+        walk(root)
+        val c = foundCode ?: return null
+        val btn = confirmBtn ?: return null
+        return DeleteDialog(c, btn, cancelBtn)
+    }
+
+    private fun findVisibleRowNodes(root: AccessibilityNodeInfo): List<Triple<String, AccessibilityNodeInfo, Rect>> {
+        val out = mutableListOf<Triple<String, AccessibilityNodeInfo, Rect>>()
+        fun walk(node: AccessibilityNodeInfo?) {
+            if (node == null || node.packageName?.toString() == packageName) return
+            val label = sequenceOf(node.contentDescription?.toString(), node.text?.toString())
+                .filterNotNull()
+                .firstOrNull { it.isNotBlank() }
+            if (label != null) {
+                val entry = ListStitcher.parseRow(label)
+                if (entry != null) {
+                    val r = Rect()
+                    node.getBoundsInScreen(r)
+                    if (node.isVisibleToUser && r.height() >= 80 && r.width() > 200) {
+                        out += Triple(entry.code, node, r)
+                    }
+                    return
+                }
+            }
+            for (i in 0 until node.childCount) walk(node.getChild(i))
+        }
+        walk(root)
+        return out.sortedBy { it.third.top }
+    }
+
+    private fun swipeRowLeft(bounds: Rect, onDone: () -> Unit) {
+        val y = bounds.centerY().toFloat()
+        val startX = bounds.left + bounds.width() * 0.86f
+        val endX = bounds.left + bounds.width() * 0.10f
+        val path = Path().apply { moveTo(startX, y); lineTo(endX, y) }
+        val stroke = GestureDescription.StrokeDescription(path, 0, DELETE_SWIPE_MS)
+        val ok = dispatchGesture(
+            GestureDescription.Builder().addStroke(stroke).build(),
+            object : GestureResultCallback() {
+                override fun onCompleted(gd: GestureDescription?) = onDone()
+                override fun onCancelled(gd: GestureDescription?) = onDone()
+            },
+            null,
+        )
+        if (!ok) onDone()
     }
 
     fun stopCollecting(status: String? = null) {
@@ -320,7 +597,7 @@ class WebSalesAccessibilityService : AccessibilityService() {
         return best
     }
 
-    // ---- Наборщик: enter code into focused search field ----
+    // ---- Наборщик: enter code into search field (auto-focus, clear old number, paste, search) ----
 
     fun enterCurrentAndSearch() {
         PickerState.init(this)
@@ -333,26 +610,140 @@ class WebSalesAccessibilityService : AccessibilityService() {
             getSystemService(ClipboardManager::class.java)
                 ?.setPrimaryClip(ClipData.newPlainText("код товара", entry.code))
         }
-        val root = rootInActiveWindow
+        val root = findWebSalesRoot() ?: rootInActiveWindow
         val field = root?.let(::findSearchField)
         if (field == null) {
             PickerState.setStatus("Скопирован ${entry.code} (поле поиска не найдено)")
             return
         }
-        if (!field.isFocused) {
-            field.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        val needsFocus = !field.isFocused
+        if (needsFocus) {
+            val clicked = field.performAction(AccessibilityNodeInfo.ACTION_CLICK)
             field.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            if (!clicked) {
+                val r = Rect()
+                field.getBoundsInScreen(r)
+                if (!r.isEmpty) tap(r.centerX().toFloat(), r.centerY().toFloat())
+            }
         }
-        val args = Bundle().apply {
-            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, entry.code)
+        // When the field wasn't focused yet, give the app a brief beat to activate the input
+        // before clearing the previous number and inserting the new code.
+        val focusDelay = if (needsFocus) FOCUS_SETTLE_MS else 0L
+        handler.postDelayed({
+            fillAndSearch(field, entry, snap.autoSearch)
+        }, focusDelay)
+    }
+
+    private fun findWebSalesRoot(): AccessibilityNodeInfo? = runCatching {
+        windows.firstOrNull {
+            it.type == AccessibilityWindowInfo.TYPE_APPLICATION &&
+                it.root?.packageName?.toString() == PickerState.WEBSALES_PACKAGE
+        }?.root
+    }.getOrNull()
+
+    private fun fillAndSearch(field: AccessibilityNodeInfo, entry: PickEntry, autoSearch: Boolean) {
+        field.refresh()
+        val existingText = field.text?.toString().orEmpty()
+        val hintText = field.hintText?.toString().orEmpty()
+        val hasRealText = existingText.isNotBlank() && existingText != hintText
+
+        if (hasRealText && existingText != entry.code) {
+            val searchRoot = findWebSalesRoot() ?: rootInActiveWindow
+            val clearBtn = searchRoot?.let { findClearButton(it, field) }
+            if (clearBtn != null && clearBtn.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                handler.postDelayed({
+                    field.refresh()
+                    insertCodeAndTrigger(field, entry, autoSearch)
+                }, CLEAR_SETTLE_MS)
+                return
+            }
+            // Clear explicitly so inputs that ignore/append on SET_TEXT start empty.
+            field.performAction(
+                AccessibilityNodeInfo.ACTION_SET_TEXT,
+                Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "") },
+            )
         }
-        if (!field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+        insertCodeAndTrigger(field, entry, autoSearch)
+    }
+
+    private fun insertCodeAndTrigger(field: AccessibilityNodeInfo, entry: PickEntry, autoSearch: Boolean) {
+        var inserted = field.performAction(
+            AccessibilityNodeInfo.ACTION_SET_TEXT,
+            Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, entry.code) },
+        )
+        if (inserted) {
+            field.refresh()
+            val curText = field.text?.toString().orEmpty()
+            // Some custom/WebView inputs return true from SET_TEXT without updating the displayed value.
+            if (curText.isNotEmpty() && !curText.contains(entry.code) && curText != field.hintText?.toString().orEmpty()) {
+                inserted = false
+            }
+        }
+        if (!inserted) {
+            // Fallback: select all + paste from clipboard (already populated with entry.code).
+            val len = field.text?.length ?: 0
+            if (len > 0) {
+                field.performAction(
+                    AccessibilityNodeInfo.ACTION_SET_SELECTION,
+                    Bundle().apply {
+                        putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0)
+                        putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, len)
+                    },
+                )
+            }
+            inserted = field.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+        }
+        if (!inserted) {
             PickerState.setStatus("Скопирован ${entry.code} (вставьте вручную)")
             return
         }
-        PickerState.setCursor(snap.cursor + 1)
-        PickerState.setStatus(if (snap.autoSearch) "Вбит ${entry.code} → поиск" else "Вбит ${entry.code}")
-        if (snap.autoSearch) handler.postDelayed({ triggerSearch(field) }, SEARCH_DELAY_MS)
+        PickerState.markCurrentDoneAndAdvance(if (autoSearch) "Вбит ${entry.code} → поиск" else "Вбит ${entry.code}")
+        if (autoSearch) handler.postDelayed({ triggerSearch(field) }, SEARCH_DELAY_MS)
+    }
+
+    /**
+     * Finds the clear ("×") button inside the search bar.
+     * In Веб-база (Flutter), the clear button is a nested unnamed `Button` overlapping the right
+     * side of the `EditText` (confirmed in dump: EditText 168..930, clear Button 781..893).
+     */
+    private fun findClearButton(root: AccessibilityNodeInfo, field: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        val fieldRect = Rect()
+        field.getBoundsInScreen(fieldRect)
+        val r = Rect()
+        val keywords = listOf("очистить", "стереть", "удалить", "сбросить", "clear", "close", "×", "✕")
+        var byGeometry: AccessibilityNodeInfo? = null
+        var byLabel: AccessibilityNodeInfo? = null
+        val density = resources.displayMetrics.density
+        val minW = (20 * density).toInt()
+        val maxW = (72 * density).toInt()
+        val padRight = (24 * density).toInt()
+        fun walk(node: AccessibilityNodeInfo?) {
+            if (node == null || node.packageName?.toString() == packageName) return
+            if (node != field && node.isClickable && node.isVisibleToUser) {
+                node.getBoundsInScreen(r)
+                val sameRow = kotlin.math.abs(r.centerY() - fieldRect.centerY()) <= (fieldRect.height() * 0.75f).toInt().coerceAtLeast(minW)
+                if (sameRow) {
+                    val label = ((node.contentDescription?.toString() ?: "") + " " + (node.text?.toString() ?: "")).trim().lowercase()
+                    val id = node.viewIdResourceName?.lowercase().orEmpty()
+                    if (byLabel == null && r.centerX() >= fieldRect.centerX() &&
+                        (keywords.any { label.contains(it) } || id.contains("clear") || id.contains("close") || id.contains("reset"))
+                    ) {
+                        byLabel = node
+                    }
+                    // Exact match for Flutter's unnamed nested clear button inside right end of EditText
+                    if (byGeometry == null &&
+                        r.left >= fieldRect.left + (fieldRect.width() * 0.60f).toInt() &&
+                        r.right <= fieldRect.right + padRight &&
+                        r.width() in minW..maxW
+                    ) {
+                        byGeometry = node
+                    }
+                }
+            }
+            for (i in 0 until node.childCount) walk(node.getChild(i))
+        }
+        walk(root)
+        return byLabel ?: byGeometry
     }
 
     private fun triggerSearch(field: AccessibilityNodeInfo) {
@@ -429,6 +820,127 @@ class WebSalesAccessibilityService : AccessibilityService() {
         return bestY?.toFloat()
     }
 
+    /**
+     * Captures the live Accessibility tree of Веб-база (windows, node bounds, flags,
+     * collectionInfo, and ALL available actions incl. custom swipe/delete actions).
+     * Appends the snapshot to `cache/exports/websales_dump.txt` and copies it to clipboard.
+     */
+    fun dumpWebSalesTree(): Pair<Int, String> {
+        val sb = StringBuilder(8192)
+        val ts = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+        sb.appendLine("=== DUMP $ts (active=${rootInActiveWindow?.packageName}) ===")
+        var totalNodes = 0
+        val appWindows = runCatching {
+            windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+        }.getOrDefault(emptyList())
+        val roots = if (appWindows.isNotEmpty()) {
+            appWindows.mapNotNull { w ->
+                val r = w.root ?: return@mapNotNull null
+                if (r.packageName?.toString() == packageName) return@mapNotNull null
+                val wr = Rect()
+                w.getBoundsInScreen(wr)
+                "WIN title='${w.title}' pkg=${r.packageName} active=${w.isActive} focused=${w.isFocused} bounds=$wr" to r
+            }
+        } else {
+            val r = rootInActiveWindow
+            if (r != null && r.packageName?.toString() != packageName) {
+                listOf("ACTIVE pkg=${r.packageName}" to r)
+            } else emptyList()
+        }
+
+        val rBounds = Rect()
+        val interestingActions = setOf(
+            AccessibilityNodeInfo.ACTION_CLICK,
+            AccessibilityNodeInfo.ACTION_LONG_CLICK,
+            AccessibilityNodeInfo.ACTION_SCROLL_FORWARD,
+            AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD,
+            AccessibilityNodeInfo.ACTION_SET_TEXT,
+            AccessibilityNodeInfo.ACTION_PASTE,
+            AccessibilityNodeInfo.ACTION_DISMISS,
+            AccessibilityNodeInfo.ACTION_EXPAND,
+            AccessibilityNodeInfo.ACTION_COLLAPSE,
+        )
+
+        fun shortAction(a: AccessibilityNodeInfo.AccessibilityAction): String = when (a.id) {
+            AccessibilityNodeInfo.ACTION_CLICK -> "CLICK"
+            AccessibilityNodeInfo.ACTION_LONG_CLICK -> "LONG"
+            AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> "SCR_FWD"
+            AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> "SCR_BWD"
+            AccessibilityNodeInfo.ACTION_SET_TEXT -> "SET_TXT"
+            AccessibilityNodeInfo.ACTION_PASTE -> "PASTE"
+            AccessibilityNodeInfo.ACTION_DISMISS -> "DISMISS"
+            AccessibilityNodeInfo.ACTION_EXPAND -> "EXPAND"
+            AccessibilityNodeInfo.ACTION_COLLAPSE -> "COLLAPSE"
+            else -> {
+                val lbl = a.label?.toString()?.trim()
+                if (!lbl.isNullOrEmpty()) "CUSTOM(${a.id}:'$lbl')" else "ACT(${a.id})"
+            }
+        }
+
+        fun walk(node: AccessibilityNodeInfo?, depth: Int) {
+            if (node == null || depth > 26 || totalNodes >= MAX_DUMP_NODES) return
+            if (node.packageName?.toString() == packageName) return
+            totalNodes++
+            node.getBoundsInScreen(rBounds)
+            val cls = node.className?.toString()?.substringAfterLast('.').orEmpty()
+            val flags = buildString {
+                if (node.isClickable) append('C')
+                if (node.isLongClickable) append("LC")
+                if (node.isScrollable) append('S')
+                if (node.isEditable) append('E')
+                if (node.isFocused) append('F')
+                if (node.isSelected) append("SEL")
+                if (node.isCheckable) append("CHK")
+                if (!node.isVisibleToUser) append("HID")
+            }
+            val id = node.viewIdResourceName?.substringAfterLast('/').orEmpty()
+            val text = node.text?.toString()?.replace('\n', ' ')?.take(90).orEmpty()
+            val desc = node.contentDescription?.toString()?.replace('\n', ' ')?.take(110).orEmpty()
+            val hint = node.hintText?.toString()?.replace('\n', ' ')?.take(60).orEmpty()
+            val acts = node.actionList.orEmpty()
+                .filter { it.id in interestingActions || it.id > 0x01000000 || !it.label.isNullOrBlank() }
+                .map(::shortAction)
+            val coll = node.collectionInfo?.let { "coll=${it.rowCount}x${it.columnCount}" }.orEmpty()
+            val item = node.collectionItemInfo?.let { "item=${it.rowIndex},${it.columnIndex}" }.orEmpty()
+
+            sb.append("  ".repeat(depth.coerceAtMost(14)))
+            sb.append(cls)
+            if (flags.isNotEmpty()) sb.append(" [$flags]")
+            sb.append(" (${rBounds.left},${rBounds.top}-${rBounds.right},${rBounds.bottom})")
+            if (id.isNotEmpty()) sb.append(" #$id")
+            if (coll.isNotEmpty()) sb.append(" $coll")
+            if (item.isNotEmpty()) sb.append(" $item")
+            if (text.isNotEmpty()) sb.append(" t='$text'")
+            if (desc.isNotEmpty() && desc != text) sb.append(" d='$desc'")
+            if (hint.isNotEmpty()) sb.append(" h='$hint'")
+            if (acts.isNotEmpty()) sb.append(" acts=${acts.joinToString(",", "[", "]")}")
+            sb.appendLine()
+
+            for (i in 0 until node.childCount) walk(node.getChild(i), depth + 1)
+        }
+
+        if (roots.isEmpty()) {
+            sb.appendLine("(no non-DnsFlow windows found — open Веб-база first)")
+        } else {
+            for ((header, root) in roots) {
+                sb.appendLine(header)
+                walk(root, 0)
+            }
+        }
+        sb.appendLine()
+
+        val text = sb.toString()
+        runCatching {
+            val file = Export.exportFile(this, DUMP_FILE)
+            file.appendText(text)
+        }.onFailure { Log.w(TAG, "Failed writing dump file", it) }
+        runCatching {
+            getSystemService(ClipboardManager::class.java)
+                ?.setPrimaryClip(ClipData.newPlainText("websales_dump", text))
+        }
+        return totalNodes to text
+    }
+
     private fun tap(x: Float, y: Float): Boolean {
         val path = Path().apply { moveTo(x, y) }
         return dispatchGesture(
@@ -440,24 +952,37 @@ class WebSalesAccessibilityService : AccessibilityService() {
 
     private fun findSearchField(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
         var focused: AccessibilityNodeInfo? = null
+        var numericValue: AccessibilityNodeInfo? = null
+        var headerEdit: AccessibilityNodeInfo? = null
         var hinted: AccessibilityNodeInfo? = null
         var firstEditable: AccessibilityNodeInfo? = null
+        val digitsRe = Regex("""^\d{6,9}$""")
+        val headerMaxTop = (resources.displayMetrics.heightPixels * 0.25f).toInt()
+        val r = Rect()
         fun walk(node: AccessibilityNodeInfo?) {
             if (node == null) return
             if (node.packageName?.toString() == packageName) return
             if (node.isEditable) {
                 if (firstEditable == null) firstEditable = node
                 if (node.isFocused) focused = node
-                val hint = ((node.hintText?.toString() ?: "") + " " + (node.text?.toString() ?: "") + " " + (node.contentDescription?.toString() ?: "")).lowercase()
-                if (hint.contains("код") || hint.contains("документ") || hint.contains("поиск") || hint.contains("search")) hinted = node
+                node.getBoundsInScreen(r)
+                if (headerEdit == null && r.top in 0..headerMaxTop) headerEdit = node
+                val text = node.text?.toString()?.trim().orEmpty()
+                if (numericValue == null && digitsRe.matches(text)) numericValue = node
+                val hint = ((node.hintText?.toString() ?: "") + " " + text + " " + (node.contentDescription?.toString() ?: "")).lowercase()
+                if (hint.contains("код") || hint.contains("документ") || hint.contains("поиск") || hint.contains("search") || hint.contains("артикул") || hint.contains("товар")) {
+                    hinted = node
+                }
             }
             for (i in 0 until node.childCount) walk(node.getChild(i))
         }
         walk(root)
-        return focused ?: hinted ?: firstEditable
+        return focused ?: numericValue ?: headerEdit ?: hinted ?: firstEditable
     }
 
     companion object {
+        const val DUMP_FILE = "websales_dump.txt"
+        private const val MAX_DUMP_NODES = 600
         private const val TAG = "WebSalesA11y"
         private const val DETECT_DEBOUNCE_MS = 280L
         private const val FOREGROUND_CHECK_DELAY_MS = 220L
@@ -466,8 +991,14 @@ class WebSalesAccessibilityService : AccessibilityService() {
         private const val SWIPE_DURATION_MS = 580L
         private const val HOLD_DURATION_MS = 180L
         private const val SETTLE_AFTER_GESTURE_MS = 450L
+        private const val FAST_SCROLL_SETTLE_MS = 280L
+        private const val DELETE_SWIPE_MS = 240L
+        private const val DELETE_DIALOG_WAIT_MS = 320L
+        private const val DELETE_AFTER_CONFIRM_MS = 360L
         private const val RETRY_NO_ROOT_MS = 600L
-        private const val SEARCH_DELAY_MS = 220L
+        private const val FOCUS_SETTLE_MS = 120L
+        private const val CLEAR_SETTLE_MS = 70L
+        private const val SEARCH_DELAY_MS = 160L
         private const val MAX_STALLED_SCROLLS = 3
         private const val MIN_ROW_HEIGHT_PX = 24
 

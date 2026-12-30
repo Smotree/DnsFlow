@@ -95,7 +95,8 @@ fun ReviewScreen(
             is ReviewScope.Problems -> scope.sessionId?.let { app.dao.openProblemPlaces(it) } ?: app.dao.openProblemPlaces()
         }
     }.collectAsState(initial = null)
-    val products by remember { app.dao.products() }.collectAsState(initial = emptyList())
+    val productsState by remember { app.dao.products() }.collectAsState(initial = null)
+    val products = productsState.orEmpty()
     val productMap = remember(products) { products.associateBy { it.ean } }
     val markedEans by remember { app.dao.markedEans() }.collectAsState(initial = emptyList())
 
@@ -108,13 +109,14 @@ fun ReviewScreen(
         if (activePart == null) activePart = if (s != null && s.splitParts > 1) s.myPart else 0
     }
 
-    // The order is frozen on first load so marking/resolving does not reshuffle the list.
+    // The order is frozen on first load (after products load, so multi-code EANs sort to the end).
     var frozen by remember { mutableStateOf<List<Place>?>(null) }
-    LaunchedEffect(livePlaces, activePart) {
+    LaunchedEffect(livePlaces, productsState, activePart) {
         val pk = activePart ?: return@LaunchedEffect
+        val loadedProducts = productsState ?: return@LaunchedEffect
         if (frozen == null && livePlaces != null) {
             val filtered = livePlaces!!.filter { pk == 0 || it.part == pk }
-            frozen = PlaceOrder.sort(filtered, prefs.codesFirst)
+            frozen = PlaceOrder.sort(filtered, prefs.codesFirst, loadedProducts.associateBy { it.ean })
         }
     }
     val placesById = remember(frozen, livePlaces) {

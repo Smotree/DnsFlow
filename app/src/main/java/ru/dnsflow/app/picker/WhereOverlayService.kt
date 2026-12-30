@@ -634,6 +634,7 @@ class WhereOverlayService : Service() {
         fun shouldRun(context: Context, st: PickerState.Snapshot): Boolean {
             if (!Settings.canDrawOverlays(context)) return false
             if (st.wherePinned) return true
+            if (st.mainActivityVisible) return false
             if (!canAutoRun(context) || st.whereDismissedForRun) return false
             return st.webSalesActive || st.detectedProduct != null
         }

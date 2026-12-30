@@ -26,6 +26,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import ru.dnsflow.app.BuildConfig
 import ru.dnsflow.app.MainActivity
 
 /**
@@ -147,6 +148,11 @@ class PickerOverlayService : Service() {
             PickerState.setCursor(PickerState.state.value.cursor - 1)
         }.apply { layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)) }
         val enterBtn = pillButton("Вбить", GREEN, Color.WHITE) {
+            val st = PickerState.state.value
+            if (st.current == null && st.deferredCount > 0) {
+                PickerState.focusFirstDeferred()
+                return@pillButton
+            }
             val svc = WebSalesAccessibilityService.instance
             if (svc == null) {
                 Toast.makeText(this, "Включите службу DnsFlow в Спец. возможностях", Toast.LENGTH_SHORT).show()
@@ -166,6 +172,28 @@ class PickerOverlayService : Service() {
         queueRow.addView(nextBtn)
         body.addView(queueRow)
 
+        val deferBtn = pillButton("Позже (нет на остатке)", AMBER, Color.WHITE) {
+            PickerState.deferCurrentAndAdvance()
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(36))
+                .apply { topMargin = dp(5) }
+        }
+        body.addView(deferBtn)
+
+        val deleteDoneBtn = pillButton("Удалить набранные из Веб-базы", RED, Color.WHITE) {
+            val svc = WebSalesAccessibilityService.instance
+            if (svc == null) {
+                Toast.makeText(this, "Включите службу DnsFlow в Спец. возможностях", Toast.LENGTH_SHORT).show()
+                return@pillButton
+            }
+            if (PickerState.state.value.deleting) svc.stopDeleting() else svc.startDeletingDone()
+        }.apply {
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(36))
+                .apply { topMargin = dp(5) }
+        }
+        body.addView(deleteDoneBtn)
+
         val utilRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
@@ -174,21 +202,43 @@ class PickerOverlayService : Service() {
         val resetBtn = tinyBtn("В начало") { PickerState.setCursor(0) }
         val clearBtn = tinyBtn("Очистить") {}
         clearBtn.setOnClickListener {
+            val st = PickerState.state.value
             if (clearArmed) {
-                PickerState.clear()
+                // Keep deferred items safe on quick overlay clear so waiting stock is never wiped by accident.
+                if (st.deferredCount > 0 && (st.doneCount > 0 || st.pendingCount > 0)) {
+                    PickerState.clearFinished()
+                } else {
+                    PickerState.clear()
+                }
                 clearArmed = false
                 clearBtn.text = "Очистить"
             } else {
                 clearArmed = true
-                clearBtn.text = "Точно?"
+                clearBtn.text = if (st.deferredCount > 0 && (st.doneCount > 0 || st.pendingCount > 0)) {
+                    "Убрать готовые?"
+                } else {
+                    "Точно?"
+                }
                 card.postDelayed({
                     clearArmed = false
                     clearBtn.text = "Очистить"
-                }, 2500)
+                }, 2800)
             }
         }
         utilRow.addView(resetBtn)
         utilRow.addView(clearBtn)
+        if (BuildConfig.DEBUG) {
+            val dumpBtn = tinyBtn("Дамп") {
+                val svc = WebSalesAccessibilityService.instance
+                if (svc == null) {
+                    Toast.makeText(this, "Включите спец. возможности", Toast.LENGTH_SHORT).show()
+                    return@tinyBtn
+                }
+                val (count, _) = svc.dumpWebSalesTree()
+                Toast.makeText(this, "Дамп: $count узлов (в файле и буфере)", Toast.LENGTH_SHORT).show()
+            }.apply { setTextColor(ORANGE) }
+            utilRow.addView(dumpBtn)
+        }
         body.addView(utilRow)
 
         card.addView(body)
@@ -227,28 +277,61 @@ class PickerOverlayService : Service() {
 
         scope.launch {
             PickerState.state.collect { st ->
-                statusTv.text = st.status
+                val counts = if (st.items.isNotEmpty()) {
+                    "✓${st.doneCount} · ⏳${st.deferredCount} · ост.${st.pendingCount}"
+                } else st.status
+                statusTv.text = if (st.collecting || st.deleting) st.status else counts
                 val cur = st.current
                 if (st.items.isEmpty()) {
                     currentCodeTv.text = "—"
                     currentNameTv.text = "Список пуст"
                 } else if (cur != null) {
-                    currentCodeTv.text = "${cur.code}  (${st.cursor + 1}/${st.items.size})"
+                    val tag = when (cur.status) {
+                        PickStatus.DONE -> " ✓"
+                        PickStatus.DEFERRED -> " ⏳"
+                        PickStatus.PENDING -> ""
+                    }
+                    currentCodeTv.text = "${cur.code}$tag  (${st.cursor + 1}/${st.items.size})"
                     currentNameTv.text = cur.name.ifBlank { "Код товара" }
+                } else if (st.deferredCount > 0) {
+                    currentCodeTv.text = "Отложено: ${st.deferredCount}"
+                    currentNameTv.text = "Остальные позиции набраны"
                 } else {
                     currentCodeTv.text = "Готово (${st.items.size})"
                     currentNameTv.text = "Все коды пройдены"
                 }
                 collectBtn.text = if (st.collecting) "Стоп (${st.items.size})" else "Старт (сбор списка)"
                 (collectBtn.background as? GradientDrawable)?.setColor(if (st.collecting) RED else ORANGE)
-                enterBtn.isEnabled = cur != null
-                enterBtn.text = when {
-                    cur == null -> "Нет кодов"
-                    st.cursor == 0 -> "Начать 1/${st.items.size}"
-                    else -> "Дальше ${st.cursor + 1}/${st.items.size}"
+                when {
+                    cur != null -> {
+                        enterBtn.isEnabled = true
+                        enterBtn.text = if (st.cursor == 0 && cur.status == PickStatus.PENDING) "Начать 1/${st.items.size}" else "Дальше ${st.cursor + 1}/${st.items.size}"
+                    }
+                    st.deferredCount > 0 -> {
+                        enterBtn.isEnabled = true
+                        enterBtn.text = "К отложенным (${st.deferredCount})"
+                    }
+                    else -> {
+                        enterBtn.isEnabled = false
+                        enterBtn.text = "Нет кодов"
+                    }
+                }
+                deferBtn.visibility = if (cur != null) View.VISIBLE else View.GONE
+                deferBtn.text = if (cur?.status == PickStatus.DEFERRED) "Вернуть в очередь" else "Позже (нет на остатке)"
+                (deferBtn.background as? GradientDrawable)?.setColor(if (cur?.status == PickStatus.DEFERRED) DARK_BTN else AMBER)
+                deferBtn.setOnClickListener {
+                    val nowCur = PickerState.state.value.current ?: return@setOnClickListener
+                    if (nowCur.status == PickStatus.DEFERRED) {
+                        PickerState.setItemStatus(PickerState.state.value.cursor, PickStatus.PENDING)
+                    } else {
+                        PickerState.deferCurrentAndAdvance()
+                    }
                 }
                 prevBtn.isEnabled = st.cursor > 0
                 nextBtn.isEnabled = st.cursor < st.items.size
+                deleteDoneBtn.visibility = if (st.deleting || st.doneCount > 0) View.VISIBLE else View.GONE
+                deleteDoneBtn.text = if (st.deleting) "Стоп удаления" else "Удалить набранные (${st.doneCount})"
+                (deleteDoneBtn.background as? GradientDrawable)?.setColor(if (st.deleting) DARK_BTN else RED)
             }
         }
     }
@@ -311,6 +394,7 @@ class PickerOverlayService : Service() {
         private const val NOTIF_ID = 101
         private val ORANGE = Color.parseColor("#FC8507")
         private val GREEN = Color.parseColor("#2E7D32")
+        private val AMBER = Color.parseColor("#D97706")
         private val RED = Color.parseColor("#D32F2F")
         private val DARK_BTN = Color.parseColor("#455A64")
     }

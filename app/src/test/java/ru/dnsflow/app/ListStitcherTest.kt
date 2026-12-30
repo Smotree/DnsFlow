@@ -5,6 +5,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 import ru.dnsflow.app.picker.ListStitcher
 import ru.dnsflow.app.picker.PickEntry
+import ru.dnsflow.app.picker.PickStatus
 
 class ListStitcherTest {
     @Test fun parsesRealWebSalesRowsAndSkipsHeaders() {
@@ -34,5 +35,31 @@ class ListStitcherTest {
         val b = PickEntry("9377390", "Компрессор")
         val c = PickEntry("5929743", "Пластик")
         assertEquals(listOf(a, b, c), ListStitcher.stitch(listOf(a, b, c), listOf(b, c)))
+    }
+
+    @Test fun mergesRescanWithDeferredWithoutDuplicatesOrLoss() {
+        val b = PickEntry("2222222", "Товар B", PickStatus.DEFERRED)
+        val d = PickEntry("4444444", "Товар D", PickStatus.DEFERRED)
+        val paperDef = PickEntry("5066855", "Бумага", PickStatus.DEFERRED)
+
+        val rescan = listOf(
+            PickEntry("5555555", "Новый E"),
+            PickEntry("2222222", "Товар B"), // still on server screen -> deduplicated into DEFERRED tail
+            PickEntry("5066855", "Бумага"),  // matches deferred copy
+            PickEntry("5066855", "Бумага"),  // second copy stays PENDING!
+            PickEntry("6666666", "Новый F"),
+        )
+        val merged = ListStitcher.mergeWithDeferred(listOf(b, d, paperDef), rescan)
+        assertEquals(
+            listOf(
+                PickEntry("5555555", "Новый E", PickStatus.PENDING),
+                PickEntry("5066855", "Бумага", PickStatus.PENDING),
+                PickEntry("6666666", "Новый F", PickStatus.PENDING),
+                b,
+                d,
+                paperDef,
+            ),
+            merged,
+        )
     }
 }

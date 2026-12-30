@@ -72,7 +72,7 @@ object BulkSplit {
     ): Map<Long, Int> {
         if (places.isEmpty()) return emptyMap()
         if (parts <= 1) return places.associate { it.id to 0 }
-        val ordered = PlaceOrder.sort(places, codesFirst)
+        val ordered = PlaceOrder.sort(places, codesFirst, products)
         if (!balanceKbt) {
             return ordered.withIndex().associate { (i, p) -> p.id to (i * parts / ordered.size + 1) }
         }
@@ -107,9 +107,15 @@ object BulkSplit {
             }
         }
 
-        // 2. Fill remaining slots with non-KBT items: coded items first (spread evenly), then uncoded.
+        // 2. Fill remaining slots with non-KBT items: fast single-code scans first (spread evenly),
+        // then multi-code / uncoded / broken-manual GMs ordered by rank at the end.
         val regular = categorized.filter { it.second == null }.map { it.first }
-        val (regCoded, regUncoded) = if (codesFirst) regular.partition(PlaceOrder::hasCode) else regular to emptyList()
+        val (regCoded, regOther) = if (codesFirst) {
+            regular.partition { PlaceOrder.rank(it, it.ean?.let(products::get)) == 0 }
+        } else {
+            regular to emptyList()
+        }
+        val regTail = if (codesFirst) regOther.sortedBy { PlaceOrder.rank(it, it.ean?.let(products::get)) } else emptyList()
         for (place in regCoded) {
             val best = (1..parts)
                 .filter { count[it] < cap[it] }
@@ -119,7 +125,7 @@ object BulkSplit {
             codeCount[best]++
         }
         var nextPart = 1
-        for (place in regUncoded) {
+        for (place in regTail) {
             while (nextPart <= parts && count[nextPart] >= cap[nextPart]) nextPart++
             val chosen = nextPart.coerceAtMost(parts)
             assignment[place.id] = chosen

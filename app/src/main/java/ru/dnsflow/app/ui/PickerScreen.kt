@@ -58,9 +58,13 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import ru.dnsflow.app.BuildConfig
+import ru.dnsflow.app.export.Export
 import ru.dnsflow.app.picker.ListStitcher
+import ru.dnsflow.app.picker.PickStatus
 import ru.dnsflow.app.picker.PickerOverlayService
 import ru.dnsflow.app.picker.PickerState
+import ru.dnsflow.app.picker.WebSalesAccessibilityService
 import ru.dnsflow.app.ui.help.ScreenHelp
 
 /** Merged "Наборщик" module inside DnsFlow (shares the unified Веб-база AccessibilityService). */
@@ -71,6 +75,9 @@ fun PickerScreen(onBack: () -> Unit) {
     val st by PickerState.state.collectAsState()
     var overlayOk by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var pasting by remember { mutableStateOf(false) }
+    var confirmClearAll by remember { mutableStateOf(false) }
+    val dumpFile = remember { Export.exportFile(context, WebSalesAccessibilityService.DUMP_FILE) }
+    var dumpBytes by remember { mutableStateOf(if (dumpFile.exists()) dumpFile.length() else 0L) }
 
     LaunchedEffect(Unit) { PickerState.init(context) }
 
@@ -85,7 +92,10 @@ fun PickerScreen(onBack: () -> Unit) {
 
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) overlayOk = Settings.canDrawOverlays(context)
+            if (event == Lifecycle.Event.ON_RESUME) {
+                overlayOk = Settings.canDrawOverlays(context)
+                dumpBytes = if (dumpFile.exists()) dumpFile.length() else 0L
+            }
         }
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
@@ -147,7 +157,7 @@ fun PickerScreen(onBack: () -> Unit) {
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { pasting = true }, modifier = Modifier.weight(1f)) { Text("Вставить") }
+                OutlinedButton(onClick = { pasting = true }, modifier = Modifier.weight(1f)) { Text("Вставить", maxLines = 1) }
                 OutlinedButton(
                     onClick = {
                         val text = st.items.joinToString("\n") { if (it.name.isBlank()) it.code else "${it.code} ${it.name}" }
@@ -156,16 +166,43 @@ fun PickerScreen(onBack: () -> Unit) {
                     },
                     enabled = st.items.isNotEmpty(),
                     modifier = Modifier.weight(1f),
-                ) { Text("Копировать") }
+                ) { Text("Копировать", maxLines = 1) }
                 OutlinedButton(
-                    onClick = { PickerState.clear() },
+                    onClick = {
+                        if (st.deferredCount > 0) confirmClearAll = true else PickerState.clear()
+                    },
                     enabled = st.items.isNotEmpty(),
                     modifier = Modifier.weight(1f),
-                ) { Text("Очистить", color = ProblemRed) }
+                ) { Text("Очистить", color = ProblemRed, maxLines = 1) }
+            }
+            if (st.doneCount > 0) {
+                OutlinedButton(
+                    onClick = { PickerState.clearFinished() },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        if (st.deferredCount > 0) "Убрать набранные (${st.doneCount}), оставить отложенные (${st.deferredCount})"
+                        else "Убрать набранные (${st.doneCount})",
+                    )
+                }
+            }
+            if (BuildConfig.DEBUG && dumpBytes > 0L) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { Export.share(context, dumpFile, "text/plain") },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Отправить дамп (${(dumpBytes / 1024).coerceAtLeast(1)} КБ)", maxLines = 1) }
+                    OutlinedButton(
+                        onClick = {
+                            dumpFile.delete()
+                            dumpBytes = 0L
+                        },
+                    ) { Text("Сброс") }
+                }
             }
             Text(
                 if (st.items.isEmpty()) "Собранных кодов нет — нажмите «Старт» на панели в «Наборе с приема»."
-                else "Кодов: ${st.items.size} · следующий: ${st.cursor + 1} (${st.status})",
+                else "Всего: ${st.items.size} · осталось: ${st.pendingCount} · позже: ${st.deferredCount} · набрано: ${st.doneCount}",
                 fontSize = 13.sp,
                 color = Color.DarkGray,
             )
@@ -173,15 +210,54 @@ fun PickerScreen(onBack: () -> Unit) {
 
         LazyColumn(Modifier.weight(1f).navigationBarsPadding(), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
             itemsIndexed(st.items) { idx, item ->
+                val bg = when {
+                    idx == st.cursor -> Color(0xFFFFF3E0)
+                    item.status == PickStatus.DEFERRED -> Color(0xFFFFFBEB)
+                    item.status == PickStatus.DONE -> Color(0xFFF1F8E9)
+                    else -> Color.White
+                }
+                val codeColor = when (item.status) {
+                    PickStatus.DEFERRED -> Color(0xFFD97706)
+                    PickStatus.DONE -> OkGreen
+                    PickStatus.PENDING -> Orange
+                }
                 Card(
                     Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                    colors = CardDefaults.cardColors(containerColor = if (idx == st.cursor) Color(0xFFFFF3E0) else Color.White),
+                    colors = CardDefaults.cardColors(containerColor = bg),
                 ) {
                     Row(Modifier.padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("${idx + 1}.", color = Color.Gray, modifier = Modifier.width(32.dp))
+                        Text("${idx + 1}.", color = Color.Gray, modifier = Modifier.width(30.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(item.code, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Orange)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(item.code, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = codeColor)
+                                when (item.status) {
+                                    PickStatus.DEFERRED -> Text("ПОЗЖЕ", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB45309))
+                                    PickStatus.DONE -> Text("✓", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = OkGreen)
+                                    PickStatus.PENDING -> Unit
+                                }
+                            }
                             if (item.name.isNotBlank()) Text(item.name, fontSize = 13.sp, maxLines = 1)
+                        }
+                        TextButton(
+                            onClick = {
+                                val next = when (item.status) {
+                                    PickStatus.PENDING -> PickStatus.DEFERRED
+                                    PickStatus.DEFERRED -> PickStatus.PENDING
+                                    PickStatus.DONE -> PickStatus.PENDING
+                                }
+                                PickerState.setItemStatus(idx, next)
+                            },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                        ) {
+                            Text(
+                                when (item.status) {
+                                    PickStatus.PENDING -> "Позже"
+                                    PickStatus.DEFERRED -> "Вернуть"
+                                    PickStatus.DONE -> "Повторить"
+                                },
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                            )
                         }
                         IconButton(onClick = { PickerState.removeAt(idx) }) {
                             Icon(Icons.Default.Delete, "Удалить", tint = Color.Gray)
@@ -190,6 +266,26 @@ fun PickerScreen(onBack: () -> Unit) {
                 }
             }
         }
+    }
+
+    if (confirmClearAll) {
+        AlertDialog(
+            onDismissRequest = { confirmClearAll = false },
+            title = { Text("Есть отложенные (${st.deferredCount})") },
+            text = { Text("Можно убрать только набранные и оставить отложенные, чтобы не потерять их.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    PickerState.clearFinished()
+                    confirmClearAll = false
+                }) { Text("Оставить отложенные") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    PickerState.clear()
+                    confirmClearAll = false
+                }) { Text("Удалить всё", color = ProblemRed) }
+            },
+        )
     }
 
     if (pasting) {

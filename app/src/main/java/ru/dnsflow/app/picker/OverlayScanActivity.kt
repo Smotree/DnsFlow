@@ -80,6 +80,16 @@ class OverlayScanActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        PickerState.setOverlayScanActive(true)
+    }
+
+    override fun onPause() {
+        PickerState.setOverlayScanActive(false)
+        super.onPause()
+    }
+
     override fun finish() {
         super.finish()
         @Suppress("DEPRECATION")

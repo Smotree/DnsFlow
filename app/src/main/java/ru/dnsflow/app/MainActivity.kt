@@ -4,6 +4,7 @@ import kotlinx.coroutines.launch
 import ru.dnsflow.app.data.Repo
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -189,8 +190,19 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        // Auto-start "Где?" as soon as overlay permission is granted and the app is active.
+        val multi = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInMultiWindowMode
+        PickerState.setMainActivityVisible(!multi)
+        if (!multi) {
+            // Returning from Веб-база to our own app must hide "Где?" immediately even if the ROM skips window events.
+            PickerState.setWebSalesActive(false)
+            PickerState.setDetectedProduct(null)
+        }
         WhereOverlayService.sync(this)
+    }
+
+    override fun onPause() {
+        PickerState.setMainActivityVisible(false)
+        super.onPause()
     }
 
     override fun onNewIntent(intent: Intent) {
