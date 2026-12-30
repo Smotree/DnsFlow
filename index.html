@@ -1,0 +1,1979 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="DnsFlow" />
+  <meta name="theme-color" content="#FC8507" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="apple-touch-icon" href="icon.svg" />
+  <title>DnsFlow — Склад и Приёмка</title>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
+  <script src="https://unpkg.com/qrcode-generator@1.4.4/qrcode.js" defer></script>
+  <script src="https://unpkg.com/jsbarcode@3.11.6/dist/JsBarcode.all.min.js" defer></script>
+  <style>
+    :root {
+      --orange: #FC8507;
+      --orange-soft: #FFF3E0;
+      --orange-dark: #C2410C;
+      --bg: #F3F4F6;
+      --card: #FFFFFF;
+      --text: #111827;
+      --muted: #6B7280;
+      --green: #16A34A;
+      --green-soft: #ECFDF5;
+      --blue: #1565C0;
+      --blue-soft: #EFF6FF;
+      --red: #DC2626;
+      --red-soft: #FEF2F2;
+      --slate: #455A64;
+      --border: #E5E7EB;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+      background: var(--bg); color: var(--text);
+      padding-bottom: calc(82px + env(safe-area-inset-bottom));
+    }
+    header {
+      position: sticky; top: 0; z-index: 20;
+      background: var(--orange); color: #fff;
+      padding: calc(10px + env(safe-area-inset-top)) 12px 10px;
+      display: flex; align-items: center; gap: 6px;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.08);
+    }
+    header h1 { margin: 0; font-size: 19px; font-weight: 700; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .hbtn {
+      background: rgba(255,255,255,0.22); border: 0; color: #fff;
+      border-radius: 10px; padding: 7px 10px; font-size: 14px; font-weight: 600; cursor: pointer;
+    }
+    /* Native-feeling bottom tab bar */
+    .bottom-nav {
+      position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
+      background: rgba(255,255,255,0.95); backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border-top: 1px solid var(--border);
+      display: grid; grid-template-columns: repeat(4, 1fr);
+      padding: 6px 4px calc(6px + env(safe-area-inset-bottom));
+    }
+    .nav-btn {
+      border: 0; background: transparent; color: var(--muted);
+      display: flex; flex-direction: column; align-items: center; gap: 3px;
+      font-size: 11px; font-weight: 600; padding: 4px 2px; position: relative; cursor: pointer;
+    }
+    .nav-btn svg { width: 22px; height: 22px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .nav-btn.active { color: var(--orange); }
+    .nav-dot {
+      position: absolute; top: 1px; right: 20%;
+      background: var(--red); color: #fff; border-radius: 999px;
+      font-size: 10px; font-weight: 700; padding: 1px 5px; min-width: 16px;
+    }
+    main { padding: 10px 12px; max-width: 680px; margin: 0 auto; }
+    .seg {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 0;
+      background: #E5E7EB; border-radius: 12px; padding: 3px; margin-bottom: 10px;
+    }
+    .seg button {
+      border: 0; background: transparent; color: var(--text);
+      border-radius: 9px; padding: 8px 6px; font-size: 14px; font-weight: 600; cursor: pointer;
+    }
+    .seg button.active { background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+    .seg-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 8px; }
+    .row { display: flex; align-items: center; gap: 8px; }
+    .grow { flex: 1; min-width: 0; }
+    .gap-top { margin-top: 8px; }
+    .gap-bot { margin-bottom: 10px; }
+    input, select, textarea {
+      width: 100%; border: 1px solid var(--border); background: #fff;
+      border-radius: 12px; padding: 11px 13px; font-size: 16px; color: var(--text); outline: none;
+    }
+    input:focus, select:focus, textarea:focus { border-color: var(--orange); }
+    .btn {
+      border: 0; background: var(--orange); color: #fff;
+      border-radius: 12px; padding: 11px 14px; font-size: 15px; font-weight: 700;
+      white-space: nowrap; cursor: pointer;
+    }
+    .btn.secondary { background: #fff; color: var(--text); border: 1px solid var(--border); }
+    .btn.green { background: var(--green); }
+    .btn.blue { background: var(--blue); }
+    .btn.red { background: var(--red); }
+    .btn.slate { background: var(--slate); }
+    .btn.sm { padding: 7px 10px; font-size: 13px; border-radius: 10px; }
+    .btn.full { width: 100%; }
+    .chips { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 8px; scrollbar-width: none; }
+    .chips::-webkit-scrollbar { display: none; }
+    .chip {
+      border: 1px solid var(--border); background: #fff; color: var(--text);
+      border-radius: 999px; padding: 6px 12px; font-size: 13px; font-weight: 600; flex: 0 0 auto; cursor: pointer;
+    }
+    .chip.active { background: var(--orange-soft); border-color: var(--orange); color: var(--orange-dark); }
+    .card {
+      background: var(--card); border-radius: 16px; padding: 13px;
+      margin-bottom: 9px; box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+    }
+    .card.problem { border-left: 4px solid var(--red); background: var(--red-soft); }
+    .card.verified { border-left: 4px solid var(--green); }
+    .card.nocode { border-left: 4px solid #F59E0B; background: #FFFBEB; }
+    .cell-code { font-size: 19px; font-weight: 800; letter-spacing: 0.2px; }
+    .badge {
+      display: inline-block; padding: 3px 8px; border-radius: 8px;
+      font-size: 11px; font-weight: 700; color: #fff; background: var(--green); white-space: nowrap;
+    }
+    .badge.dop { background: var(--blue); }
+    .badge.empty { background: #64748B; }
+    .badge.none { background: #EA580C; }
+    .badge.qty { background: #1F2937; }
+    .badge.work { background: var(--orange); }
+    .badge.err { background: var(--red); }
+    .badge.warn { background: #D97706; }
+    .sub { color: var(--muted); font-size: 13px; margin-top: 3px; line-height: 1.35; word-break: break-word; }
+    .status { font-size: 12px; color: var(--muted); margin: 0 2px 8px; }
+    .status.err { color: var(--red); font-weight: 600; }
+    .status.ok { color: var(--green); font-weight: 600; }
+    .empty-state { text-align: center; color: var(--muted); padding: 26px 14px; font-size: 14px; line-height: 1.45; }
+    .hidden { display: none !important; }
+    .fab {
+      position: fixed; right: 14px; bottom: calc(74px + env(safe-area-inset-bottom)); z-index: 25;
+      background: var(--orange); color: #fff; border: 0; border-radius: 16px;
+      padding: 13px 18px; font-size: 15px; font-weight: 700;
+      box-shadow: 0 6px 18px rgba(252,133,7,0.38); cursor: pointer;
+    }
+    .stats-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 10px; }
+    .stat { background: #fff; border-radius: 12px; padding: 8px 4px; text-align: center; box-shadow: 0 1px 2px rgba(0,0,0,0.04); }
+    .stat b { display: block; font-size: 20px; }
+    .stat span { font-size: 11px; color: var(--muted); }
+    .action-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 10px; }
+    .action-tile {
+      border: 1px solid var(--border); background: #fff; color: var(--text);
+      border-radius: 12px; padding: 9px 4px; font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    .step-banner {
+      border-radius: 14px; padding: 12px; color: #fff; margin-bottom: 10px; background: #263238;
+    }
+    .step-banner.ean { background: var(--blue); }
+    .step-banner.blitz { background: #1B5E20; }
+    .step-banner.blitz-take { background: #C2410C; }
+    .step-banner h3 { margin: 0 0 3px; font-size: 16px; }
+    .step-banner p { margin: 0; font-size: 13px; opacity: 0.94; }
+    .blitz-mode-seg {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 4px;
+      background: rgba(0,0,0,0.2); border-radius: 11px; padding: 3px; margin: 8px 0 6px;
+    }
+    .blitz-mode-seg button {
+      border: 0; background: transparent; color: rgba(255,255,255,0.88);
+      border-radius: 8px; padding: 8px 6px; font-size: 13px; font-weight: 700; cursor: pointer;
+    }
+    .blitz-mode-seg button.active-add { background: #fff; color: #166534; }
+    .blitz-mode-seg button.active-take { background: #fff; color: #C2410C; }
+    .take-btn {
+      flex: 0 0 auto; border: 1px solid #FECACA; background: #FEF2F2; color: #B91C1C;
+      border-radius: 11px; padding: 9px 13px; min-width: 58px; min-height: 42px;
+      font-size: 14px; font-weight: 800; cursor: pointer; white-space: nowrap;
+    }
+    .take-btn:active { background: #FEE2E2; transform: scale(0.97); }
+    .age-hint { font-size: 11px; color: #6B7280; margin-top: 3px; }
+    .age-hint.old { color: #B45309; font-weight: 600; }
+    .undo-bar {
+      position: fixed; left: 12px; right: 12px; bottom: calc(74px + env(safe-area-inset-bottom)); z-index: 45;
+      background: #1F2937; color: #fff; border-radius: 14px;
+      padding: 10px 12px; display: flex; align-items: center; gap: 10px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.28); font-size: 13px; font-weight: 600;
+    }
+    .undo-bar button {
+      border: 0; background: var(--orange); color: #fff;
+      border-radius: 9px; padding: 7px 11px; font-size: 13px; font-weight: 700;
+      cursor: pointer; white-space: nowrap;
+    }
+    .scanner-wrap {
+      border-radius: 14px; overflow: hidden; background: #000; margin-bottom: 10px;
+    }
+    .scanner-wrap > div { width: 100%; }
+    .stepper { display: inline-flex; align-items: center; gap: 6px; }
+    .stepper button {
+      width: 34px; height: 34px; border-radius: 10px; border: 1px solid var(--border);
+      background: #fff; font-size: 18px; font-weight: 700; cursor: pointer;
+    }
+    .stepper b { min-width: 24px; text-align: center; font-size: 16px; }
+    .modal-bg {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.48);
+      display: flex; align-items: flex-end; justify-content: center; z-index: 60;
+    }
+    .modal {
+      background: #fff; width: 100%; max-width: 680px; max-height: 90vh;
+      overflow-y: auto; border-radius: 20px 20px 0 0;
+      padding: 16px 16px calc(22px + env(safe-area-inset-bottom));
+    }
+    .modal h2 { margin: 0 0 10px; font-size: 18px; }
+    .field { margin-bottom: 10px; }
+    .field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; font-weight: 600; }
+    .review-screen {
+      position: fixed; inset: 0; z-index: 100; background: #fff;
+      display: flex; flex-direction: column;
+    }
+    .review-top {
+      background: var(--orange); color: #fff;
+      padding: calc(10px + env(safe-area-inset-top)) 12px 10px;
+      display: flex; align-items: center; gap: 10px;
+    }
+    .progress-bar { height: 4px; background: #E5E7EB; width: 100%; }
+    .progress-bar > div { height: 100%; background: var(--green); transition: width 0.2s; }
+    .review-body {
+      flex: 1; overflow-y: auto; padding: 16px; text-align: center;
+      display: flex; flex-direction: column; align-items: center; gap: 10px;
+    }
+    .qr-box img, .qr-box canvas { width: min(74vw, 300px) !important; height: min(74vw, 300px) !important; image-rendering: pixelated; }
+    .ean-box svg { max-width: 92vw; height: auto; }
+    .review-bottom {
+      padding: 12px 12px calc(14px + env(safe-area-inset-bottom));
+      border-top: 1px solid var(--border);
+      display: grid; grid-template-columns: 1fr 2fr; gap: 10px;
+    }
+    /* Printable labels area */
+    .label-preview {
+      display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 10px;
+    }
+    .label-card {
+      border: 1px solid #000; background: #fff; padding: 6px; border-radius: 4px;
+      display: flex; align-items: center; gap: 8px; font-family: sans-serif; color: #000;
+    }
+    @media print {
+      header, .bottom-nav, main, .fab, .no-print { display: none !important; }
+      body { background: #fff; padding: 0; }
+      #printArea { display: block !important; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1 id="headerTitle">DnsFlow</h1>
+    <button id="menuLabelsBtn" class="hbtn hidden" type="button" title="Этикетки">🏷</button>
+    <button id="refreshBtn" class="hbtn" type="button" title="Обновить">↻</button>
+    <button id="settingsBtn" class="hbtn" type="button" title="Настройки">⚙</button>
+  </header>
+
+  <main>
+    <div id="statusBar" class="status">Подключение к Google Таблице…</div>
+
+    <!-- 1. ГДЕ? -->
+    <section id="tab-find">
+      <form id="findForm" class="row gap-bot">
+        <input id="codeInput" inputmode="numeric" placeholder="7-значный код товара (локальник)" autocomplete="off" class="grow" />
+        <button class="btn" type="submit">Найти</button>
+      </form>
+      <div id="findResults"></div>
+    </section>
+
+    <!-- 2. ЯЧЕЙКИ (Список + Забивка!) -->
+    <section id="tab-cells" class="hidden">
+      <div class="seg">
+        <button id="cellsSubListBtn" class="active" type="button">Список</button>
+        <button id="cellsSubBlitzBtn" type="button">Забивка</button>
+      </div>
+
+      <!-- Список -->
+      <div id="cellsListPane">
+        <div class="row gap-bot">
+          <input id="cellsFilter" placeholder="Код, название или ячейка" class="grow" />
+        </div>
+        <div class="chips" id="zoneChips">
+          <button class="chip active" data-zone="ALL">Все</button>
+          <button class="chip" data-zone="NO_CODE" id="noCodeChip">Без кода</button>
+          <button class="chip" data-zone="WAREHOUSE">Склад</button>
+          <button class="chip" data-zone="GLASS">Стекло</button>
+          <button class="chip" data-zone="TENT">Тэнт</button>
+          <button class="chip" data-zone="NOT_IN_CELL">Не в ячейке</button>
+        </div>
+        <div id="shelfContextCard" class="card hidden" style="background:var(--blue-soft);border:1px solid #BFDBFE;">
+          <div class="row">
+            <b class="grow" id="shelfContextTitle">Ячейка S-A1-08</b>
+            <button id="shelfFillBtn" class="btn sm" type="button">Забивать</button>
+            <button id="shelfPrintBtn" class="btn blue sm" type="button">Локальники</button>
+          </div>
+        </div>
+        <div id="cellsList"></div>
+      </div>
+
+      <!-- Забивка (blitz continuous shelf-fill mode) -->
+      <div id="cellsBlitzPane" class="hidden">
+        <div class="step-banner blitz" id="blitzBanner">
+          <div class="row">
+            <h3 class="grow" id="blitzTitle">Шаг 1: выберите или сканируйте ячейку</h3>
+            <button id="blitzResetBtn" class="btn secondary sm hidden" type="button">Сброс</button>
+          </div>
+          <p id="blitzSub">Отсканируйте QR полки (CELL:S-A1-08) или введите код ниже</p>
+          <div class="blitz-mode-seg" id="blitzModeToggle">
+            <button type="button" data-bmode="add" class="active-add">+ Кладём</button>
+            <button type="button" data-bmode="take">− Забираем</button>
+          </div>
+          <div class="seg-3" id="blitzKindRow">
+            <button class="btn sm" data-bkind="PRODUCT" type="button">Товар</button>
+            <button class="btn secondary sm" data-bkind="DOP_STOCK" type="button">Доп. склад</button>
+            <button class="btn secondary sm" data-bkind="EMPTY_BOX" type="button">Коробка</button>
+          </div>
+        </div>
+
+        <div class="row gap-bot">
+          <button id="blitzCamBtn" class="btn grow" type="button">📷 Сканер камеры</button>
+          <button id="blitzPickShelfBtn" class="btn secondary" type="button">Полка вручную</button>
+        </div>
+
+        <div id="blitzScannerWrap" class="scanner-wrap hidden">
+          <div id="blitzScannerReader"></div>
+        </div>
+
+        <form id="blitzManualForm" class="row gap-bot">
+          <input id="blitzManualInput" placeholder="CELL:S-A1-08 или EAN / локальник" autocomplete="off" class="grow" />
+          <button class="btn secondary" type="submit">Ок</button>
+        </form>
+
+        <div id="blitzShelfItems"></div>
+      </div>
+    </section>
+
+    <!-- 3. ПРИЁМКА (список) -->
+    <section id="tab-acceptances" class="hidden">
+      <div class="row gap-bot">
+        <button id="newAccBtn" class="btn grow" type="button">+ Новая приёмка</button>
+        <button id="joinByQrBtn" class="btn secondary" type="button">Войти по QR</button>
+      </div>
+      <div id="acceptancesList"></div>
+    </section>
+
+    <!-- 3b. ПРИЁМКА (детальный экран) -->
+    <section id="tab-acc-detail" class="hidden">
+      <div class="row" style="margin-bottom:8px;">
+        <button id="accBackBtn" class="btn secondary sm" type="button">← История</button>
+        <div class="grow" id="accPeopleLine" style="font-size:12px;color:var(--blue);font-weight:600;text-align:right;"></div>
+      </div>
+
+      <div class="stats-grid">
+        <div class="stat"><b id="stPlaces">0</b><span>мест</span></div>
+        <div class="stat"><b id="stVerified">0/0</b><span>в 1С</span></div>
+        <div class="stat"><b id="stProblems" style="color:var(--red);">0</b><span>проблем</span></div>
+      </div>
+
+      <div class="row gap-bot">
+        <button id="toggleScanBtn" class="btn grow" type="button">📷 Сканировать</button>
+        <button id="openReviewBtn" class="btn blue grow" type="button">Коды для 1С</button>
+      </div>
+
+      <div class="action-grid">
+        <button id="accShareBtn" class="action-tile" type="button">Вместе</button>
+        <button id="accSplitBtn" class="action-tile" type="button">Разделить</button>
+        <button id="accCsvBtn" class="action-tile" type="button">CSV</button>
+        <button id="finishAccBtn" class="action-tile" type="button">Завершить</button>
+      </div>
+
+      <div id="stepBanner" class="step-banner hidden">
+        <h3 id="stepTitle">Шаг 1: QR грузового места</h3>
+        <p id="stepSub">Наведите камеру на этикетку ГМ</p>
+        <div id="stepActions" class="row hidden gap-top">
+          <button id="stepSkipBtn" class="btn secondary sm grow" type="button">Пропустить</button>
+          <button id="stepProblemBtn" class="btn red sm" type="button">Проблема</button>
+          <button id="stepCommentBtn" class="btn secondary sm" type="button">Коммент</button>
+        </div>
+      </div>
+
+      <div id="scannerWrap" class="scanner-wrap hidden">
+        <div id="scannerReader"></div>
+      </div>
+
+      <form id="manualScanForm" class="row gap-bot">
+        <input id="manualScanInput" placeholder="Ввести ГМ / EAN / локальник вручную" autocomplete="off" class="grow" />
+        <button class="btn secondary" type="submit">Ок</button>
+      </form>
+
+      <input id="accPlaceSearch" placeholder="Поиск: № ГМ, EAN, коммент, автор" class="gap-bot" />
+      <div id="accPlacesList"></div>
+    </section>
+
+    <!-- 4. ПРОБЛЕМЫ (все нерешённые по всем приёмкам) -->
+    <section id="tab-problems" class="hidden">
+      <div id="problemsList"></div>
+    </section>
+  </main>
+
+  <button id="cellsFab" class="fab hidden" type="button">+ Положить</button>
+
+  <div id="undoBar" class="undo-bar hidden" role="status" aria-live="polite">
+    <span id="undoText" class="grow"></span>
+    <button id="undoBtn" type="button">Отменить</button>
+  </div>
+
+  <!-- Нижняя панель навигации -->
+  <nav class="bottom-nav" id="bottomNav">
+    <button class="nav-btn active" data-tab="find" type="button">
+      <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <span>Где?</span>
+    </button>
+    <button class="nav-btn" data-tab="cells" type="button">
+      <svg viewBox="0 0 24 24"><path d="M12 21s-7-5.5-7-11a7 7 0 0 1 14 0c0 5.5-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>
+      <span>Ячейки</span>
+    </button>
+    <button class="nav-btn" data-tab="acceptances" type="button">
+      <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 8h10M7 12h10M7 16h6"/></svg>
+      <span>Приёмка</span>
+    </button>
+    <button class="nav-btn" data-tab="problems" type="button">
+      <svg viewBox="0 0 24 24"><path d="M10.3 3.9 2.6 17.5a2 2 0 0 0 1.7 3h15.4a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>
+      <span>Проблемы</span>
+      <span id="probBadge" class="nav-dot hidden">0</span>
+    </button>
+  </nav>
+
+  <!-- Settings Modal -->
+  <div id="settingsModal" class="modal-bg hidden">
+    <div class="modal">
+      <h2>Настройки</h2>
+      <div class="field"><label>Ваше имя (видно коллегам)</label><input id="userNameInput" placeholder="Например, Иван (iPhone)" /></div>
+      <div class="field"><label>Адрес Google Apps Script</label><input id="bridgeUrlInput" type="url" /></div>
+      <div class="field"><label>Ключ магазина STORE_KEY (если задан)</label><input id="storeKeyInput" type="password" placeholder="Необязательно" /></div>
+      <div class="row">
+        <button id="saveSettingsBtn" class="btn grow" type="button">Сохранить</button>
+        <button id="closeSettingsBtn" class="btn secondary" type="button">Закрыть</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Add / Edit Cell Placement Modal -->
+  <div id="cellModal" class="modal-bg hidden">
+    <div class="modal">
+      <h2 id="cellModalTitle">Положить товар в ячейку</h2>
+      <form id="cellForm">
+        <div class="field"><label>Код товара (7 цифр) или EAN</label><input id="cmCode" required placeholder="5412466 или 4680553269046" /></div>
+        <div class="field"><label>Название (необязательно)</label><input id="cmName" placeholder="Микроволновка DEXP" /></div>
+        <div class="field"><label>Ячейка (например S-A1-08)</label><input id="cmCell" placeholder="S-A1-08" /></div>
+        <div class="row gap-bot">
+          <div class="field grow" style="margin:0;"><label>Зона</label>
+            <select id="cmZone">
+              <option value="WAREHOUSE">Склад</option>
+              <option value="GLASS">Стекло</option>
+              <option value="TENT">Тэнт</option>
+            </select>
+          </div>
+          <div class="field grow" style="margin:0;"><label>Тип</label>
+            <select id="cmKind">
+              <option value="PRODUCT">Товар</option>
+              <option value="DOP_STOCK">Доп. склад</option>
+              <option value="EMPTY_BOX">Пустая коробка</option>
+              <option value="NOT_IN_CELL">Не в ячейке</option>
+            </select>
+          </div>
+        </div>
+        <div class="row gap-bot">
+          <div class="field grow" style="margin:0;"><label>Количество</label><input id="cmQty" type="number" min="1" value="1" /></div>
+          <div class="field grow" style="margin:0;"><label>Заметка</label><input id="cmNote" placeholder="Необязательно" /></div>
+        </div>
+        <div class="row">
+          <button class="btn grow" type="submit">Сохранить</button>
+          <button id="cmPrintBtn" class="btn blue hidden" type="button">Локальник</button>
+          <button id="cmDeleteBtn" class="btn red hidden" type="button">Удалить</button>
+        </div>
+        <button id="cmCloseBtn" class="btn secondary full gap-top" type="button">Отмена</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Labels Modal (Cells & Local stickers) -->
+  <div id="labelsModal" class="modal-bg hidden">
+    <div class="modal">
+      <h2>Печать этикеток (AirPrint)</h2>
+      <div class="field"><label>Зона</label>
+        <select id="lblZone">
+          <option value="WAREHOUSE">Склад (S)</option>
+          <option value="GLASS">Стекло (G)</option>
+          <option value="TENT">Тэнт (T)</option>
+        </select>
+      </div>
+      <div class="row gap-bot">
+        <div class="field grow" style="margin:0;"><label>Ряд</label><input id="lblRow" value="A1" /></div>
+        <div class="field grow" style="margin:0;"><label>От</label><input id="lblFrom" type="number" min="1" value="1" /></div>
+        <div class="field grow" style="margin:0;"><label>До</label><input id="lblTo" type="number" min="1" value="10" /></div>
+      </div>
+      <div class="field"><label>Подпись (необязательно)</label><input id="lblNote" placeholder="Например, Аэр" /></div>
+      <div class="row">
+        <button id="lblGenBtn" class="btn grow" type="button">Сформировать и печатать</button>
+        <button id="lblCloseBtn" class="btn secondary" type="button">Закрыть</button>
+      </div>
+      <div id="lblPreview" class="label-preview"></div>
+    </div>
+  </div>
+
+  <!-- Share / Join Acceptance Modal -->
+  <div id="shareModal" class="modal-bg hidden">
+    <div class="modal" style="text-align:center;">
+      <h2>Сканировать вместе</h2>
+      <p class="sub">Наведите камеру другого iPhone на этот QR — откроется эта же приёмка.</p>
+      <div id="shareQrBox" class="qr-box" style="margin:10px auto;"></div>
+      <div class="row gap-top">
+        <button id="shareNativeBtn" class="btn grow" type="button">Отправить ссылку</button>
+        <button id="shareCloseBtn" class="btn secondary" type="button">Закрыть</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Split Modal -->
+  <div id="splitModal" class="modal-bg hidden">
+    <div class="modal">
+      <h2>Разделить коды для 1С</h2>
+      <p class="sub">Выберите одинаковое число частей на каждом телефоне и свою часть (ГМ без EAN идут в конце).</p>
+      <div class="row gap-bot">
+        <div class="field grow" style="margin:0;"><label>Частей (человек)</label><input id="spParts" type="number" min="1" max="5" value="2" /></div>
+        <div class="field grow" style="margin:0;"><label>Моя часть (0 = все)</label><input id="spMine" type="number" min="0" max="5" value="1" /></div>
+      </div>
+      <div class="row">
+        <button id="spApplyBtn" class="btn grow" type="button">Применить</button>
+        <button id="spResetBtn" class="btn secondary" type="button">Сбросить</button>
+        <button id="spCloseBtn" class="btn secondary" type="button">Закрыть</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Join by QR Camera Modal -->
+  <div id="joinQrModal" class="modal-bg hidden">
+    <div class="modal">
+      <h2>Сканируйте QR приёмки</h2>
+      <p class="sub gap-bot">Наведите камеру на QR приглашения на телефоне коллеги (Android или iPhone).</p>
+      <div id="joinScannerWrap" class="scanner-wrap">
+        <div id="joinScannerReader"></div>
+      </div>
+      <div class="row">
+        <button id="joinPasteBtn" class="btn secondary grow" type="button">Вставить ссылку вручную</button>
+        <button id="joinCloseBtn" class="btn secondary" type="button">Закрыть</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Place Actions Modal -->
+  <div id="placeModal" class="modal-bg hidden">
+    <div class="modal">
+      <h2 id="placeModalTitle">Место</h2>
+      <div id="placeModalMeta" class="sub gap-bot"></div>
+      <div class="field"><label>EAN / локальник</label><input id="pmEan" inputmode="numeric" placeholder="Пусто" /></div>
+      <div class="field"><label>Комментарий</label><input id="pmComment" placeholder="Заметка о товаре" /></div>
+      <div class="field">
+        <label><input id="pmProblem" type="checkbox" style="width:auto;margin-right:6px;" />Проблемное место</label>
+        <input id="pmProblemNote" placeholder="Что не так (бой, недовложение…)" />
+      </div>
+      <div class="row gap-bot">
+        <label class="grow"><input id="pmVerified" type="checkbox" style="width:auto;margin-right:6px;" />Показано в 1С</label>
+        <button id="pmAddPieceBtn" class="btn secondary sm" type="button">+ часть</button>
+      </div>
+      <div class="row">
+        <button id="pmSaveBtn" class="btn grow" type="button">Сохранить</button>
+        <button id="pmShow1CBtn" class="btn blue" type="button">Код 1С</button>
+      </div>
+      <div class="row gap-top">
+        <button id="pmDeleteBtn" class="btn red sm" type="button">Удалить</button>
+        <div class="grow"></div>
+        <button id="pmCloseBtn" class="btn secondary sm" type="button">Закрыть</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Fullscreen 1C Code Review -->
+  <div id="reviewOverlay" class="review-screen hidden">
+    <div class="review-top">
+      <button id="revCloseBtn" class="hbtn" type="button">✕</button>
+      <div class="grow" style="font-weight:700;font-size:16px;" id="revHeaderTitle">Коды для 1С</div>
+      <div id="revCounter" style="font-weight:700;font-size:16px;">0 / 0</div>
+    </div>
+    <div class="progress-bar"><div id="revProgress" style="width:0%;"></div></div>
+    <div class="review-body">
+      <div id="revPlaceNum" style="font-size:21px;font-weight:800;"></div>
+      <div id="revMeta" class="sub"></div>
+      <div id="revQrBox" class="qr-box"></div>
+      <div id="revEanWrap" class="ean-box hidden">
+        <div class="sub" style="margin-bottom:4px;font-weight:700;">EAN / локальник</div>
+        <svg id="revEanSvg"></svg>
+      </div>
+      <div id="revMarkBox" class="sub hidden" style="color:#6A1B9A;font-weight:700;"></div>
+      <div class="row" style="margin-top:8px;">
+        <button id="revProblemBtn" class="btn red sm" type="button">Проблема</button>
+        <button id="revCommentBtn" class="btn secondary sm" type="button">Коммент</button>
+      </div>
+    </div>
+    <div class="review-bottom">
+      <button id="revPrevBtn" class="btn secondary" type="button">Предыдущее</button>
+      <button id="revNextBtn" class="btn" type="button">Далее</button>
+    </div>
+  </div>
+
+  <div id="printArea" class="hidden"></div>
+
+  <script>
+    const DEFAULT_BRIDGE = "https://script.google.com/macros/s/AKfycbya9iszHzg8EklfYpqe905fAmmgEtAE93lOwgzJzY_oLDT55WUf312aqeAmlXR5XsZv/exec";
+    const ZONES = { WAREHOUSE: "СКЛАД", GLASS: "СТЕКЛО", TENT: "ТЭНТ" };
+    const ZONE_PREFIX = { WAREHOUSE: "S", GLASS: "G", TENT: "T" };
+    const state = {
+      bridgeUrl: localStorage.getItem("dns_bridge_url") || DEFAULT_BRIDGE,
+      storeKey: localStorage.getItem("dns_store_key") || "",
+      userName: localStorage.getItem("dns_user_name") || "iPhone",
+      deviceId: localStorage.getItem("dns_device_id") || ("ios-" + Math.random().toString(36).slice(2, 10)),
+      placements: JSON.parse(localStorage.getItem("dns_cells_snap") || "[]"),
+      dirtyCells: JSON.parse(localStorage.getItem("dns_cells_dirty") || "{}"),
+      acceptances: [],
+      zone: "ALL",
+      cellsSub: "list",
+      blitzShelf: null, // { code, zone }
+      blitzKind: "PRODUCT",
+      blitzMode: "add", // "add" | "take"
+      blitzAdded: 0,
+      blitzTaken: 0,
+      undoSnapshot: null,
+      undoTimer: null,
+      editingCellKey: null,
+      activeTab: "find",
+      // Active acceptance
+      acc: null,
+      places: [],
+      dirtyPlaces: {},
+      awaitingEanRaw: null,
+      editingRaw: null,
+      myPart: 0,
+      splitParts: 0,
+      // Scanners
+      scanner: null,
+      scanningTarget: null, // "acc" | "blitz" | "join"
+      lastScanText: "",
+      lastScanAt: 0,
+      pollTimer: null,
+      syncingAcc: false,
+      pushCellsTimer: null,
+      reviewList: [],
+      reviewIdx: 0,
+    };
+    localStorage.setItem("dns_device_id", state.deviceId);
+
+    const $ = (id) => document.getElementById(id);
+    const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    const vibrateOk = () => { try { if (navigator.vibrate) navigator.vibrate(40); } catch {} };
+    const parsePeople = (raw) => String(raw || "").split(/[\n,]+/).map((s) => s.trim()).filter(Boolean);
+    const fmtTime = (ms) => ms ? new Date(Number(ms)).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+    const uuid = () => (crypto && crypto.randomUUID) ? crypto.randomUUID() : ("ios-" + Date.now() + "-" + Math.random().toString(16).slice(2, 10));
+
+    function setStatus(msg, cls = "") {
+      const el = $("statusBar");
+      el.textContent = msg;
+      el.className = "status" + (cls ? " " + cls : "");
+    }
+
+    function apiUrl(params) {
+      const u = new URL(state.bridgeUrl);
+      Object.entries(params).forEach(([k, v]) => { if (v !== "" && v != null) u.searchParams.set(k, v); });
+      if (state.storeKey) u.searchParams.set("key", state.storeKey);
+      return u.toString();
+    }
+
+    function ensureNamePrompt() {
+      if (!localStorage.getItem("dns_user_name")) {
+        const name = prompt("Как вас подписать для коллег? (например, Иван iPhone)", "iPhone");
+        if (name && name.trim()) {
+          state.userName = name.trim();
+          localStorage.setItem("dns_user_name", state.userName);
+        }
+      }
+    }
+
+    function parseCellQr(raw) {
+      const m = String(raw || "").trim().match(/^CELL:([SGT]-[A-Z0-9-]+)$/i);
+      if (m) {
+        const code = m[1].toUpperCase();
+        const zone = code.startsWith("G-") ? "GLASS" : (code.startsWith("T-") ? "TENT" : "WAREHOUSE");
+        return { code, zone };
+      }
+      const m2 = String(raw || "").trim().match(/^([SGT]-[A-Z0-9]+-\d+)$/i);
+      if (m2) {
+        const code = m2[1].toUpperCase();
+        const zone = code.startsWith("G-") ? "GLASS" : (code.startsWith("T-") ? "TENT" : "WAREHOUSE");
+        return { code, zone };
+      }
+      return null;
+    }
+
+    function parseDnsLocalQr(raw) {
+      const m = String(raw || "").match(/dns-shop\.ru\/catalog\/i(\d{5,9})/i);
+      return m ? m[1] : null;
+    }
+
+    function inferZone(cellCode) {
+      const c = String(cellCode || "").toUpperCase();
+      if (c.startsWith("G-")) return "GLASS";
+      if (c.startsWith("T-")) return "TENT";
+      return "WAREHOUSE";
+    }
+
+    function remoteKeyOf(p) {
+      const loc = p.notInCell ? "NOT_IN_CELL" : String(p.cellCode || "").toUpperCase();
+      const prod = String(p.productKey || p.productCode || p.ean || "").trim();
+      return `${prod}|${loc}|${p.kind || "PRODUCT"}`;
+    }
+
+    function saveCellsLocal() {
+      localStorage.setItem("dns_cells_snap", JSON.stringify(state.placements));
+      localStorage.setItem("dns_cells_dirty", JSON.stringify(state.dirtyCells));
+    }
+
+    function queueCellUpsert(p) {
+      p.remoteKey = remoteKeyOf(p);
+      p.updatedBy = state.userName;
+      p.updatedAt = Date.now();
+      const idx = state.placements.findIndex((x) => x.remoteKey === p.remoteKey);
+      if (idx >= 0) state.placements[idx] = p;
+      else state.placements.unshift(p);
+      state.dirtyCells[p.remoteKey] = p;
+      saveCellsLocal();
+      renderCells();
+      if (state.blitzShelf) renderBlitzItems();
+      const curCode = $("codeInput").value.replace(/\D+/g, "");
+      if (curCode) renderFindResults(curCode);
+      clearTimeout(state.pushCellsTimer);
+      state.pushCellsTimer = setTimeout(pushDirtyCells, 1200);
+    }
+
+    async function pushDirtyCells() {
+      const list = Object.values(state.dirtyCells);
+      if (!list.length) return;
+      const cellSet = new Map();
+      list.forEach((p) => {
+        if (p.cellCode && !p.notInCell) cellSet.set(p.cellCode, { code: p.cellCode, zone: p.zone || inferZone(p.cellCode), label: "", createdAt: Date.now() });
+      });
+      try {
+        const res = await fetch(state.bridgeUrl, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({
+            action: "upsert_batch",
+            deviceId: state.deviceId,
+            storeKey: state.storeKey,
+            cells: Array.from(cellSet.values()),
+            placements: list,
+          }),
+          redirect: "follow",
+        });
+        const data = await res.json();
+        if (!data.ok) throw new Error(data.error || "Ошибка записи");
+        list.forEach((item) => {
+          if (state.dirtyCells[item.remoteKey] && state.dirtyCells[item.remoteKey].updatedAt <= item.updatedAt) {
+            delete state.dirtyCells[item.remoteKey];
+          }
+        });
+        saveCellsLocal();
+        setStatus(`✓ Сохранено в общую базу (${list.length})`, "ok");
+      } catch (e) {
+        setStatus(`Офлайн (в очереди: ${Object.keys(state.dirtyCells).length})`, "err");
+      }
+    }
+
+    async function loadSnapshot() {
+      setStatus("Синхронизация ячеек…");
+      await pushDirtyCells();
+      try {
+        const res = await fetch(apiUrl({ action: "snapshot" }), { redirect: "follow" });
+        const data = await res.json();
+        if (!data.ok) throw new Error(data.error || "Ошибка базы");
+        const map = new Map();
+        (data.placements || []).forEach((p) => map.set(p.remoteKey, p));
+        Object.values(state.dirtyCells).forEach((d) => map.set(d.remoteKey, d));
+        state.placements = Array.from(map.values()).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+        saveCellsLocal();
+        renderCells();
+        if (state.blitzShelf) renderBlitzItems();
+        const active = state.placements.filter((p) => !p.deleted).length;
+        setStatus(`Ячеек с товаром: ${active} · ${new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}`);
+        const curCode = $("codeInput").value.trim().replace(/\D+/g, "");
+        if (curCode) renderFindResults(curCode);
+      } catch (e) {
+        setStatus("Офлайн: показан локальный кэш", "err");
+        renderCells();
+      }
+    }
+
+    // ---- 1. ГДЕ? ----
+    function ageHint(updatedAt) {
+      const ts = Number(updatedAt) || 0;
+      if (!ts) return { text: "", old: false };
+      const days = Math.floor((Date.now() - ts) / 86400000);
+      if (days < 3) return { text: "", old: false };
+      return { text: `обновлено ${days} дн. назад`, old: days >= 7 };
+    }
+
+    function showUndo(label, snapshot) {
+      state.undoSnapshot = { ...snapshot };
+      $("undoText").textContent = label;
+      $("undoBar").classList.remove("hidden");
+      clearTimeout(state.undoTimer);
+      state.undoTimer = setTimeout(() => {
+        state.undoSnapshot = null;
+        $("undoBar").classList.add("hidden");
+      }, 4500);
+    }
+
+    function performUndo() {
+      if (!state.undoSnapshot) return;
+      const snap = { ...state.undoSnapshot };
+      state.undoSnapshot = null;
+      clearTimeout(state.undoTimer);
+      $("undoBar").classList.add("hidden");
+      queueCellUpsert(snap);
+      vibrateOk();
+      setStatus("↩ Действие отменено", "ok");
+    }
+
+    window.takeOne = (encKey, event) => {
+      if (event) event.stopPropagation();
+      const key = decodeURIComponent(encKey);
+      const p = state.placements.find((x) => !x.deleted && x.remoteKey === key);
+      if (!p) return;
+      const snapshot = { ...p };
+      const labelTarget = p.cellCode || "ячейки";
+      const curQty = Number(p.qty) || 1;
+      if (curQty > 1) {
+        const nextQty = curQty - 1;
+        queueCellUpsert({ ...p, qty: nextQty, deleted: false });
+        showUndo(`−1 с ${labelTarget} · осталось ${nextQty} шт.`, snapshot);
+        setStatus(`−1 · ${p.productCode || p.ean || ""} с ${labelTarget} (осталось ${nextQty})`, "ok");
+      } else {
+        queueCellUpsert({ ...p, deleted: true });
+        showUndo(`Убрано с ${labelTarget} · ${p.productCode || p.ean || ""}`.trim(), snapshot);
+        setStatus(`Убрано с ${labelTarget}`, "ok");
+      }
+      vibrateOk();
+    };
+
+    function placementCardHtml(p, clickable = true, showTakeBtn = false) {
+      const z = ZONES[p.zone] || p.zone || "СКЛАД";
+      const badges = [];
+      if (!p.productCode) badges.push(`<span class="badge warn">БЕЗ КОДА</span>`);
+      if (p.qty > 1) badges.push(`<span class="badge qty">×${p.qty}</span>`);
+      if (p.notInCell) badges.push(`<span class="badge none">НЕ В ЯЧЕЙКЕ</span>`);
+      else if (p.kind === "EMPTY_BOX") badges.push(`<span class="badge empty">КОРОБКА</span>`);
+      else if (p.kind === "DOP_STOCK") badges.push(`<span class="badge dop">ДОП. СКЛАД</span>`);
+      else badges.push(`<span class="badge">${esc(z)}</span>`);
+      const title = p.notInCell ? "Не хранится в ячейке" : esc(p.cellCode || "—");
+      const meta = [p.productCode || p.ean || "", p.productName || ""].filter(Boolean).join(" · ");
+      const onclick = clickable ? `onclick="openCellModal('${esc(encodeURIComponent(p.remoteKey))}')"` : "";
+      const cls = !p.productCode ? "card nocode" : "card";
+      const age = ageHint(p.updatedAt);
+      const takeLabel = (Number(p.qty) || 1) > 1 ? "−1" : "Взял";
+      const takeBtn = (showTakeBtn && !p.notInCell)
+        ? `<button type="button" class="take-btn" onclick="takeOne('${esc(encodeURIComponent(p.remoteKey))}', event)">${takeLabel}</button>`
+        : "";
+      return `
+        <div class="${cls}" style="${clickable ? "cursor:pointer;" : ""}" ${onclick}>
+          <div class="row">
+            <div class="grow">
+              <div class="row"><div class="cell-code grow">${title}</div>${badges.join(" ")}</div>
+              <div class="sub">${esc(meta)}</div>
+              ${p.note ? `<div class="sub">💬 ${esc(p.note)}</div>` : ""}
+              ${age.text ? `<div class="age-hint${age.old ? " old" : ""}">${esc(age.text)}</div>` : ""}
+            </div>
+            ${takeBtn}
+          </div>
+        </div>`;
+    }
+
+    function renderFindResults(code) {
+      const box = $("findResults");
+      const clean = String(code || "").replace(/\D+/g, "");
+      if (!clean) {
+        box.innerHTML = `<div class="empty-state">Введите 7-значный код товара (локальник) или запустите команду «Где товар» на iPhone.</div>`;
+        return;
+      }
+      const matches = state.placements.filter((p) => !p.deleted && String(p.productCode || "") === clean);
+      const quickBar = `
+        <div class="row gap-top">
+          <button class="btn grow" type="button" onclick="openNewCellFor('${esc(clean)}')">+ В ячейку</button>
+          <button class="btn slate grow" type="button" onclick="markNotInCell('${esc(clean)}')">Не в ячейке</button>
+        </div>`;
+      if (!matches.length) {
+        box.innerHTML = `<div class="empty-state">Код <b>${esc(clean)}</b> пока не размещён ни в одной ячейке.</div>` + quickBar;
+        return;
+      }
+      const totalQty = matches.filter((p) => !p.notInCell && p.kind !== "EMPTY_BOX").reduce((s, p) => s + (p.qty || 1), 0);
+      const head = totalQty > 0 ? `<div class="status ok">Всего в ячейках: ${totalQty} шт.</div>` : "";
+      box.innerHTML = head + matches.map((p) => placementCardHtml(p, true, true)).join("") + quickBar;
+    }
+
+    window.openNewCellFor = (code) => {
+      state.editingCellKey = null;
+      $("cellModalTitle").textContent = "Положить товар в ячейку";
+      $("cmCode").value = code || "";
+      $("cmName").value = "";
+      $("cmCell").value = state.blitzShelf ? state.blitzShelf.code : "";
+      $("cmZone").value = state.blitzShelf ? state.blitzShelf.zone : "WAREHOUSE";
+      $("cmKind").value = "PRODUCT";
+      $("cmQty").value = 1;
+      $("cmNote").value = "";
+      $("cmPrintBtn").classList.add("hidden");
+      $("cmDeleteBtn").classList.add("hidden");
+      $("cellModal").classList.remove("hidden");
+    };
+
+    window.markNotInCell = (code) => {
+      queueCellUpsert({
+        productKey: code, productCode: code, ean: null, productName: "",
+        cellCode: null, zone: "", kind: "PRODUCT", qty: 1, notInCell: true, note: "", deleted: false,
+      });
+      setStatus(`✓ ${code}: отмечено «не в ячейке»`, "ok");
+    };
+
+    window.openCellModal = (encKey) => {
+      const key = decodeURIComponent(encKey);
+      const p = state.placements.find((x) => x.remoteKey === key);
+      if (!p) return;
+      state.editingCellKey = key;
+      $("cellModalTitle").textContent = p.notInCell ? "Не хранится в ячейке" : `Ячейка ${p.cellCode}`;
+      $("cmCode").value = p.productCode || p.ean || "";
+      $("cmName").value = p.productName || "";
+      $("cmCell").value = p.cellCode || "";
+      $("cmZone").value = p.zone || "WAREHOUSE";
+      $("cmKind").value = p.notInCell ? "NOT_IN_CELL" : (p.kind || "PRODUCT");
+      $("cmQty").value = p.qty || 1;
+      $("cmNote").value = p.note || "";
+      $("cmPrintBtn").classList.toggle("hidden", !p.productCode);
+      $("cmDeleteBtn").classList.remove("hidden");
+      $("cellModal").classList.remove("hidden");
+    };
+
+    // ---- 2. ЯЧЕЙКИ: Список & Забивка ----
+    function renderCells() {
+      const active = state.placements.filter((p) => !p.deleted);
+      const noCodeCount = active.filter((p) => !p.productCode).length;
+      $("noCodeChip").textContent = noCodeCount > 0 ? `Без кода (${noCodeCount})` : "Без кода";
+
+      const q = $("cellsFilter").value.trim().toLowerCase();
+      const filtered = active.filter((p) => {
+        if (state.zone === "NO_CODE" && p.productCode) return false;
+        if (state.zone === "NOT_IN_CELL" && !p.notInCell) return false;
+        if (["WAREHOUSE", "GLASS", "TENT"].includes(state.zone) && (p.notInCell || p.zone !== state.zone)) return false;
+        if (!q) return true;
+        return [p.productCode, p.ean, p.productName, p.cellCode, p.note].some((v) => String(v || "").toLowerCase().includes(q));
+      });
+
+      // Contextual shelf bar when searching a specific shelf code (just like Android!)
+      const matchedShelf = q && parseCellQr(q.toUpperCase());
+      const shelfCard = $("shelfContextCard");
+      if (matchedShelf) {
+        const onShelf = active.filter((p) => p.cellCode && p.cellCode.toUpperCase() === matchedShelf.code);
+        const withCode = onShelf.filter((p) => p.productCode).length;
+        $("shelfContextTitle").textContent = `${matchedShelf.code} · позиций: ${onShelf.length}`;
+        $("shelfPrintBtn").textContent = `Локальники (${withCode})`;
+        $("shelfPrintBtn").disabled = withCode === 0;
+        shelfCard.dataset.code = matchedShelf.code;
+        shelfCard.dataset.zone = matchedShelf.zone;
+        shelfCard.classList.remove("hidden");
+      } else {
+        shelfCard.classList.add("hidden");
+      }
+
+      $("cellsList").innerHTML = filtered.length
+        ? filtered.map((p) => placementCardHtml(p, true)).join("")
+        : `<div class="empty-state">Ничего не найдено. Нажмите «+ Положить» или перейдите в «Забивка».</div>`;
+    }
+
+    function setCellsSub(sub) {
+      state.cellsSub = sub;
+      $("cellsSubListBtn").classList.toggle("active", sub === "list");
+      $("cellsSubBlitzBtn").classList.toggle("active", sub === "blitz");
+      $("cellsListPane").classList.toggle("hidden", sub !== "list");
+      $("cellsBlitzPane").classList.toggle("hidden", sub !== "blitz");
+      $("cellsFab").classList.toggle("hidden", state.activeTab !== "cells" || sub !== "list");
+      if (sub === "list") stopScanner();
+      else renderBlitzItems();
+    }
+
+    function setBlitzMode(mode) {
+      state.blitzMode = mode === "take" ? "take" : "add";
+      document.querySelectorAll("#blitzModeToggle button").forEach((b) => {
+        if (b.dataset.bmode === state.blitzMode) {
+          b.className = state.blitzMode === "take" ? "active-take" : "active-add";
+        } else {
+          b.className = "";
+        }
+      });
+      renderBlitzItems();
+    }
+
+    function setBlitzKind(k) {
+      state.blitzKind = k;
+      document.querySelectorAll("#blitzKindRow button").forEach((b) => {
+        b.className = b.dataset.bkind === k ? "btn sm" : "btn secondary sm";
+      });
+    }
+
+    function renderBlitzItems() {
+      const sh = state.blitzShelf;
+      const isTake = state.blitzMode === "take";
+      $("blitzBanner").className = isTake ? "step-banner blitz-take" : "step-banner blitz";
+      $("blitzKindRow").classList.toggle("hidden", isTake);
+      $("blitzResetBtn").classList.toggle("hidden", !sh);
+      if (!sh) {
+        $("blitzTitle").textContent = "Шаг 1: выберите или сканируйте ячейку";
+        $("blitzSub").textContent = isTake
+          ? "Выберите полку, с которой нужно забрать товар"
+          : "Отсканируйте QR полки (CELL:S-A1-08) или нажмите «Полка вручную»";
+        $("blitzShelfItems").innerHTML = `<div class="empty-state">Пока ячейка не выбрана.</div>`;
+        return;
+      }
+      if (isTake) {
+        $("blitzTitle").textContent = `Забираем: ${sh.code} · взято: ${state.blitzTaken}`;
+        $("blitzSub").textContent = "Сканируйте товар — каждое сканирование спишет 1 шт. с полки";
+      } else {
+        $("blitzTitle").textContent = `Забивка: ${sh.code} · добавлено: ${state.blitzAdded}`;
+        $("blitzSub").textContent = "Сканируйте товары подряд — одинаковые автоматически суммируются (×2, ×3…)";
+      }
+      const items = state.placements.filter((p) => !p.deleted && p.cellCode === sh.code);
+      $("blitzShelfItems").innerHTML = items.length
+        ? items.map((p) => {
+            const age = ageHint(p.updatedAt);
+            return `
+            <div class="card ${!p.productCode ? "nocode" : ""}">
+              <div class="row">
+                <div class="grow">
+                  <b>${esc(p.productCode || p.ean || "—")}</b>
+                  ${!p.productCode ? `<span class="badge warn">БЕЗ КОДА</span>` : ""}
+                  <div class="sub">${esc(p.productName || "Без названия")}</div>
+                  ${age.text ? `<div class="age-hint${age.old ? " old" : ""}">${esc(age.text)}</div>` : ""}
+                </div>
+                <div class="stepper">
+                  <button type="button" onclick="stepCellQty('${esc(encodeURIComponent(p.remoteKey))}', -1)">−</button>
+                  <b>${p.qty || 1}</b>
+                  <button type="button" onclick="stepCellQty('${esc(encodeURIComponent(p.remoteKey))}', 1)">+</button>
+                </div>
+              </div>
+            </div>`;
+          }).join("")
+        : `<div class="empty-state">На полке ${esc(sh.code)} пока пусто. ${isTake ? "Нечего списывать." : "Сканируйте товары!"}</div>`;
+    }
+
+    window.stepCellQty = (encKey, delta) => {
+      const key = decodeURIComponent(encKey);
+      const p = state.placements.find((x) => x.remoteKey === key);
+      if (!p) return;
+      const snapshot = { ...p };
+      const next = (p.qty || 1) + delta;
+      if (next <= 0) {
+        queueCellUpsert({ ...p, deleted: true });
+        showUndo(`Убрано с ${p.cellCode || "полки"} · ${p.productCode || p.ean || ""}`.trim(), snapshot);
+        vibrateOk();
+      } else {
+        queueCellUpsert({ ...p, qty: next });
+        if (delta < 0) showUndo(`−1 с ${p.cellCode || "полки"} · осталось ${next} шт.`, snapshot);
+      }
+    };
+
+    function handleBlitzScan(raw) {
+      const text = String(raw || "").trim();
+      if (!text) return;
+      const shelf = parseCellQr(text);
+      if (shelf) {
+        state.blitzShelf = shelf;
+        state.blitzAdded = 0;
+        state.blitzTaken = 0;
+        vibrateOk();
+        setStatus(`✓ Полка ${shelf.code} выбрана — ${state.blitzMode === "take" ? "сканируйте что забираем" : "сканируйте товары"}`, "ok");
+        renderBlitzItems();
+        return;
+      }
+      if (!state.blitzShelf) {
+        setStatus("Сначала выберите или отсканируйте ячейку (например S-A1-08)", "err");
+        return;
+      }
+      const localCode = parseDnsLocalQr(text);
+      const digits = text.replace(/\D+/g, "");
+      const is7 = !localCode && /^\d{6,8}$/.test(digits);
+      const productCode = localCode || (is7 ? digits : "");
+      const ean = (!localCode && /^\d{8}$|^\d{12,13}$/.test(digits)) ? digits : null;
+      const productKey = productCode || ean || text;
+
+      if (state.blitzMode === "take") {
+        const kindOrder = { PRODUCT: 0, DOP_STOCK: 1, EMPTY_BOX: 2 };
+        const candidates = state.placements
+          .filter((p) => !p.deleted && p.cellCode === state.blitzShelf.code && (
+            p.productKey === productKey ||
+            (productCode && String(p.productCode || "") === productCode) ||
+            (ean && String(p.ean || "") === ean)
+          ))
+          .sort((a, b) => (kindOrder[a.kind] ?? 9) - (kindOrder[b.kind] ?? 9));
+        const target = candidates[0];
+        if (!target) {
+          setStatus(`На полке ${state.blitzShelf.code} нет ${productCode || ean || text}`, "err");
+          return;
+        }
+        const snapshot = { ...target };
+        const curQty = Number(target.qty) || 1;
+        state.blitzTaken++;
+        if (curQty > 1) {
+          const nextQty = curQty - 1;
+          queueCellUpsert({ ...target, qty: nextQty, deleted: false });
+          showUndo(`−1 · ${target.productCode || target.ean || productKey} · осталось ${nextQty} шт.`, snapshot);
+          setStatus(`−1 · ${target.productCode || target.ean || productKey} с ${state.blitzShelf.code} (осталось ${nextQty})`, "ok");
+        } else {
+          queueCellUpsert({ ...target, deleted: true });
+          showUndo(`Убрано с ${state.blitzShelf.code} · ${target.productCode || target.ean || productKey}`, snapshot);
+          setStatus(`Убрано · ${target.productCode || target.ean || productKey} с ${state.blitzShelf.code}`, "ok");
+        }
+        vibrateOk();
+        return;
+      }
+
+      const rk = `${productKey}|${state.blitzShelf.code}|${state.blitzKind}`;
+      const existing = state.placements.find((p) => !p.deleted && p.remoteKey === rk);
+      const nextQty = existing ? (existing.qty || 1) + 1 : 1;
+      queueCellUpsert({
+        productKey,
+        productCode,
+        ean: existing ? (existing.ean || ean) : ean,
+        productName: existing ? existing.productName : "",
+        cellCode: state.blitzShelf.code,
+        zone: state.blitzShelf.zone,
+        kind: state.blitzKind,
+        qty: nextQty,
+        notInCell: false,
+        note: existing ? existing.note : "",
+        deleted: false,
+      });
+      state.blitzAdded++;
+      vibrateOk();
+      setStatus(`✓ ${productCode || ean || text} → ${state.blitzShelf.code} (×${nextQty})`, "ok");
+    }
+
+    // ---- Printable Labels (AirPrint) ----
+    function makeQrImgHtml(text, cellSize = 4) {
+      if (!window.qrcode) return `<div>${esc(text)}</div>`;
+      const qr = qrcode(0, "M");
+      qr.addData(text);
+      qr.make();
+      return qr.createImgTag(cellSize, 4);
+    }
+
+    function printLocalStickers(items) {
+      if (!items.length) return;
+      const html = items.map((p) => `
+        <div style="width:43mm;height:25mm;border:1px dashed #999;padding:2mm;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:space-between;page-break-inside:avoid;margin:2mm;font-family:sans-serif;">
+          <div style="flex:1;padding-right:2mm;">
+            <div style="font-size:6.5pt;line-height:1.1;max-height:7mm;overflow:hidden;">${esc((p.productName || "").slice(0, 46))}</div>
+            <div style="font-size:15pt;font-weight:800;margin-top:1.5mm;">${esc(p.productCode)}</div>
+          </div>
+          <div style="width:15mm;height:15mm;flex:0 0 15mm;">${makeQrImgHtml("https://dns-shop.ru/catalog/i" + p.productCode + "/&0&0&00", 2).replace("<img", '<img style="width:15mm;height:15mm;"')}</div>
+        </div>`).join("");
+      $("printArea").innerHTML = html;
+      window.print();
+    }
+
+    function generateShelfLabels() {
+      const zone = $("lblZone").value;
+      const pref = ZONE_PREFIX[zone] || "S";
+      const row = ($("lblRow").value.trim().toUpperCase() || "A1").replace(/[^A-Z0-9]/g, "");
+      const from = Math.max(1, Number($("lblFrom").value) || 1);
+      const to = Math.max(from, Math.min(from + 40, Number($("lblTo").value) || from));
+      const note = $("lblNote").value.trim();
+      const cards = [];
+      for (let i = from; i <= to; i++) {
+        const code = `${pref}-${row}-${String(i).padStart(2, "0")}`;
+        cards.push(`
+          <div class="label-card" style="width:43mm;height:25mm;box-sizing:border-box;">
+            <div style="flex:1;">
+              <div style="font-size:7pt;font-weight:700;">${esc(ZONES[zone])}</div>
+              <div style="font-size:12pt;font-weight:800;">${esc(code)}</div>
+              ${note ? `<div style="font-size:7pt;">${esc(note)}</div>` : ""}
+            </div>
+            <div style="width:16mm;height:16mm;">${makeQrImgHtml("CELL:" + code, 2).replace("<img", '<img style="width:16mm;height:16mm;"')}</div>
+          </div>`);
+      }
+      $("lblPreview").innerHTML = cards.join("");
+      $("printArea").innerHTML = cards.join("");
+      setTimeout(() => window.print(), 250);
+    }
+
+    // ---- 3. ПРИЁМКА ----
+    async function loadAcceptances() {
+      setStatus("Загрузка приёмок…");
+      try {
+        const res = await fetch(apiUrl({ action: "acceptances" }), { redirect: "follow" });
+        const data = await res.json();
+        if (!data.ok) throw new Error(data.error || "Ошибка приёмок");
+        state.acceptances = (data.acceptances || []).filter((a) => !a.deleted).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        renderAcceptances();
+        updateProblemsBadge();
+        setStatus(`Приёмок в базе: ${state.acceptances.length}`);
+      } catch (e) {
+        setStatus("Ошибка: " + e.message, "err");
+      }
+    }
+
+    function updateProblemsBadge() {
+      const totalProb = state.acceptances.reduce((s, a) => s + (Number(a.problemCount) || 0), 0);
+      const b = $("probBadge");
+      b.textContent = totalProb;
+      b.classList.toggle("hidden", totalProb <= 0);
+    }
+
+    function renderAcceptances() {
+      const box = $("acceptancesList");
+      if (!state.acceptances.length) {
+        box.innerHTML = `<div class="empty-state">Приёмок пока нет. Нажмите «+ Новая приёмка» или войдите по QR от коллеги.</div>`;
+        return;
+      }
+      box.innerHTML = state.acceptances.map((a) => {
+        const people = parsePeople(a.participants);
+        return `
+          <div class="card" style="cursor:pointer;" onclick="openAcceptance('${esc(a.uid)}')">
+            <div class="row">
+              <div style="font-weight:700;font-size:16px;" class="grow">${esc(a.title)}</div>
+              ${!a.finishedAt ? `<span class="badge work">в работе</span>` : ""}
+            </div>
+            <div class="sub">${esc(fmtTime(a.createdAt))}</div>
+            <div class="sub">Мест: ${a.placeCount} · с EAN: ${a.eanCount} · в 1С: ${a.verifiedCount}/${a.placeCount}</div>
+            ${people.length ? `<div class="sub" style="color:var(--blue);font-weight:600;">Участники (${people.length}): ${esc(people.join(", "))}</div>` : ""}
+            ${a.problemCount > 0 ? `<div class="sub" style="color:var(--red);font-weight:600;">Проблемных: ${a.problemCount}</div>` : ""}
+          </div>`;
+      }).join("");
+    }
+
+    function saveAccCache() {
+      if (!state.acc) return;
+      localStorage.setItem("dns_acc_dirty_" + state.acc.uid, JSON.stringify(state.dirtyPlaces));
+      localStorage.setItem("dns_acc_last_" + state.acc.uid, JSON.stringify({ acc: state.acc, places: state.places }));
+    }
+
+    function resolvePlaceProduct(p) {
+      let code = String(p.productCode || "").trim();
+      let name = String(p.productName || "").trim();
+      const ean = String(p.ean || "").trim();
+      if ((!code || !name) && ean) {
+        // Fallback: match against known products already in "Ячейки"
+        const hit = state.placements.find((x) => !x.deleted && (String(x.ean || "") === ean || String(x.productCode || "") === ean));
+        if (hit) {
+          if (!code && hit.productCode) code = String(hit.productCode);
+          if (!name && hit.productName) name = String(hit.productName);
+        }
+      }
+      if (!code && ean && (p.eanFormat === "LOCAL_QR" || /^\d{6,8}$/.test(ean))) {
+        code = ean;
+      }
+      return { code, name };
+    }
+
+    function placeNumber(raw) {
+      const m = String(raw || "").match(/(\d{6,})/);
+      return m ? m[1] : String(raw || "").slice(0, 24);
+    }
+
+    window.openAcceptance = async (uid) => {
+      ensureNamePrompt();
+      stopScanner();
+      state.activeTab = "acc-detail";
+      ["find", "cells", "acceptances", "problems"].forEach((t) => $("tab-" + t).classList.add("hidden"));
+      $("cellsFab").classList.add("hidden");
+      $("menuLabelsBtn").classList.add("hidden");
+      $("tab-acc-detail").classList.remove("hidden");
+      $("headerTitle").textContent = "Приёмка…";
+      state.awaitingEanRaw = null;
+      state.myPart = 0; state.splitParts = 0;
+      try { state.dirtyPlaces = JSON.parse(localStorage.getItem("dns_acc_dirty_" + uid) || "{}"); } catch { state.dirtyPlaces = {}; }
+      const known = state.acceptances.find((a) => a.uid === uid);
+      state.acc = known ? { ...known } : { uid, title: "Приёмка", createdAt: Date.now(), finishedAt: null, participants: state.userName, splitParts: 0 };
+      try {
+        const cached = JSON.parse(localStorage.getItem("dns_acc_last_" + uid) || "null");
+        state.places = (cached && cached.places) ? cached.places : [];
+      } catch { state.places = []; }
+      renderAccDetail();
+      await syncAcceptance(true);
+      const pSet = new Set(parsePeople(state.acc.participants));
+      if (!pSet.has(state.userName)) {
+        pSet.add(state.userName);
+        state.acc.participants = Array.from(pSet).join("\n");
+        state._pushSummary = true;
+        await syncAcceptance(false);
+      }
+      stopPolling();
+      state.pollTimer = setInterval(() => { if (state.acc) syncAcceptance(true); }, 8000);
+    };
+
+    function stopPolling() { if (state.pollTimer) { clearInterval(state.pollTimer); state.pollTimer = null; } }
+
+    function mergeRemotePlaces(remotePlaces) {
+      const map = new Map();
+      state.places.forEach((p) => map.set(p.raw, p));
+      for (const r of remotePlaces) {
+        const cur = map.get(r.raw);
+        if (!cur || (Number(r.updatedAt) || 0) > (Number(cur.updatedAt) || 0) || (r.verified && !cur.verified)) {
+          map.set(r.raw, { ...r, verified: Boolean(r.verified || (cur && cur.verified)) });
+        }
+      }
+      Object.values(state.dirtyPlaces).forEach((d) => map.set(d.raw, d));
+      state.places = Array.from(map.values()).sort((a, b) => (a.scannedAt || 0) - (b.scannedAt || 0));
+      state.places.forEach((p, idx) => { p.position = idx + 1; });
+    }
+
+    async function syncAcceptance(pullAfter = true) {
+      if (!state.acc || state.syncingAcc) return;
+      state.syncingAcc = true;
+      const uid = state.acc.uid;
+      try {
+        const dirtyList = Object.values(state.dirtyPlaces);
+        if (dirtyList.length > 0 || state._pushSummary) {
+          state._pushSummary = false;
+          const active = state.places.filter((p) => !p.deleted);
+          const payload = {
+            action: "upsert_acceptance",
+            deviceId: state.deviceId,
+            storeKey: state.storeKey,
+            acceptance: {
+              uid, title: state.acc.title, createdAt: state.acc.createdAt,
+              finishedAt: state.acc.finishedAt || null,
+              placeCount: active.length,
+              eanCount: active.filter((p) => p.ean).length,
+              problemCount: active.filter((p) => p.problem && !p.problemResolved).length,
+              verifiedCount: active.filter((p) => p.verified).length,
+              splitParts: state.acc.splitParts || 0,
+              participants: state.acc.participants || state.userName,
+              updatedBy: state.userName, updatedAt: Date.now(), deleted: false,
+            },
+            places: dirtyList,
+          };
+          const res = await fetch(state.bridgeUrl, {
+            method: "POST",
+            headers: { "Content-Type": "text/plain;charset=utf-8" },
+            body: JSON.stringify(payload),
+            redirect: "follow",
+          });
+          const data = await res.json();
+          if (data.ok) {
+            dirtyList.forEach((d) => {
+              if (state.dirtyPlaces[d.raw] && state.dirtyPlaces[d.raw].updatedAt <= d.updatedAt) delete state.dirtyPlaces[d.raw];
+            });
+            if (data.participants) state.acc.participants = data.participants;
+          }
+        }
+        if (pullAfter) {
+          const res = await fetch(apiUrl({ action: "acceptance_detail", uid }), { redirect: "follow" });
+          const data = await res.json();
+          if (data.ok && data.acceptance) {
+            state.acc = {
+              ...state.acc,
+              title: data.acceptance.title || state.acc.title,
+              finishedAt: state.acc.finishedAt || data.acceptance.finishedAt || null,
+              participants: Array.from(new Set([...parsePeople(state.acc.participants), ...parsePeople(data.acceptance.participants)])).join("\n"),
+            };
+            mergeRemotePlaces(data.places || []);
+          }
+        }
+        saveAccCache();
+        const pending = Object.keys(state.dirtyPlaces).length;
+        setStatus(pending > 0 ? `В очереди: ${pending}` : `Общая приёмка · ${new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`);
+        renderAccDetail();
+      } catch (e) {
+        setStatus(`Офлайн (в очереди: ${Object.keys(state.dirtyPlaces).length})`, "err");
+      } finally {
+        state.syncingAcc = false;
+      }
+    }
+
+    function upsertLocalPlace(place) {
+      const idx = state.places.findIndex((p) => p.raw === place.raw);
+      if (idx >= 0) state.places[idx] = place;
+      else state.places.push(place);
+      state.places.sort((a, b) => (a.scannedAt || 0) - (b.scannedAt || 0));
+      state.places.forEach((p, i) => { p.position = i + 1; });
+      state.dirtyPlaces[place.raw] = place;
+      saveAccCache();
+      renderAccDetail();
+      syncAcceptance(false);
+    }
+
+    function handleAccScan(rawText, format = "QR_CODE") {
+      if (!state.acc) return;
+      const text = String(rawText || "").trim();
+      if (!text) return;
+      if (text.startsWith("DNSFLOW-JOIN|")) { const u = text.split("|")[1]; if (u) openAcceptance(u); return; }
+      if (text.includes("?join=")) { const u = new URL(text).searchParams.get("join"); if (u) openAcceptance(u); return; }
+
+      const localCode = parseDnsLocalQr(text);
+      const isProd = localCode || (format && format.includes("EAN")) || /^\d{8}$|^\d{12,13}$/.test(text);
+      if (isProd && state.awaitingEanRaw) {
+        const target = state.places.find((p) => p.raw === state.awaitingEanRaw);
+        if (target) {
+          const val = localCode || text;
+          upsertLocalPlace({ ...target, ean: val, eanFormat: localCode ? "LOCAL_QR" : (format || "EAN_13"), updatedAt: Date.now() });
+          setStatus(`✓ ${localCode ? "Локальник" : "EAN"} ${val} → №${target.position}`, "ok");
+          state.awaitingEanRaw = null;
+          vibrateOk();
+          renderStepBanner();
+          return;
+        }
+      }
+      const existing = state.places.find((p) => p.raw === text && !p.deleted);
+      if (existing) {
+        setStatus(`Повтор места ${placeNumber(text)} (№${existing.position})`, "err");
+        state.awaitingEanRaw = existing.raw;
+        renderStepBanner();
+        return;
+      }
+      const fresh = {
+        uid: state.acc.uid, raw: text, format: format || "QR_CODE",
+        position: state.places.filter((p) => !p.deleted).length + 1,
+        ean: null, eanFormat: null, markCode: null, pieces: 1, extraEans: "",
+        scannedAt: Date.now(), scannedBy: state.userName,
+        problem: false, problemNote: "", problemResolved: false,
+        comment: "", verified: false, part: 0, deleted: false, updatedAt: Date.now(),
+      };
+      upsertLocalPlace(fresh);
+      state.awaitingEanRaw = fresh.raw;
+      setStatus(`✓ Место ${placeNumber(text)} принято (№${fresh.position})`, "ok");
+      vibrateOk();
+      renderStepBanner();
+    }
+
+    function renderStepBanner() {
+      const box = $("stepBanner");
+      if (state.scanningTarget !== "acc" && !state.awaitingEanRaw) { box.classList.add("hidden"); return; }
+      box.classList.remove("hidden");
+      if (state.awaitingEanRaw) {
+        const p = state.places.find((x) => x.raw === state.awaitingEanRaw);
+        box.classList.add("ean");
+        $("stepTitle").textContent = `Шаг 2: EAN для ${placeNumber(state.awaitingEanRaw)}`;
+        $("stepSub").textContent = p ? `Место №${p.position} — сканируйте штрихкод или локальник` : "Сканируйте EAN";
+        $("stepActions").classList.remove("hidden");
+      } else {
+        box.classList.remove("ean");
+        $("stepTitle").textContent = "Шаг 1: QR грузового места";
+        $("stepSub").textContent = "Наведите камеру на этикетку ГМ";
+        $("stepActions").classList.add("hidden");
+      }
+    }
+
+    function renderAccDetail() {
+      if (!state.acc) return;
+      $("headerTitle").textContent = state.acc.title || "Приёмка";
+      const active = state.places.filter((p) => !p.deleted);
+      const verified = active.filter((p) => p.verified).length;
+      const problems = active.filter((p) => p.problem && !p.problemResolved).length;
+      $("stPlaces").textContent = active.length;
+      $("stVerified").textContent = `${verified}/${active.length}`;
+      $("stProblems").textContent = problems;
+      const people = Array.from(new Set([...parsePeople(state.acc.participants), ...active.map((p) => p.scannedBy).filter(Boolean)]));
+      $("accPeopleLine").textContent = people.length ? `Участники (${people.length}): ${people.join(", ")}` : "";
+      $("finishAccBtn").textContent = state.acc.finishedAt ? "Возобновить" : "Завершить";
+      $("openReviewBtn").textContent = state.splitParts > 1 && state.myPart > 0
+        ? `1С (часть ${state.myPart}/${state.splitParts})`
+        : "Коды для 1С";
+      renderStepBanner();
+
+      const q = $("accPlaceSearch").value.trim().toLowerCase();
+      const shown = active.slice().reverse().filter((p) => {
+        if (!q) return true;
+        const info = resolvePlaceProduct(p);
+        return [p.raw, p.ean, info.code, info.name, p.comment, p.problemNote, p.scannedBy].some((v) => String(v || "").toLowerCase().includes(q));
+      });
+      $("accPlacesList").innerHTML = shown.length
+        ? shown.map((p) => {
+            const info = resolvePlaceProduct(p);
+            const titleLine = info.code ? `${info.code}${info.name ? " · " + info.name : ""}` : info.name;
+            return `
+            <div class="card ${p.problem && !p.problemResolved ? "problem" : (p.verified ? "verified" : "")}" style="cursor:pointer;" onclick="openPlaceModal('${esc(encodeURIComponent(p.raw))}')">
+              <div class="row">
+                <b class="grow">№${p.position} · ${esc(placeNumber(p.raw))}${p.pieces > 1 ? ` (+${p.pieces - 1} ч.)` : ""}</b>
+                ${p.verified ? `<span class="badge">1С ✓</span>` : ""}
+                ${p.problem && !p.problemResolved ? `<span class="badge err">ПРОБЛЕМА</span>` : ""}
+              </div>
+              ${titleLine ? `<div class="sub" style="color:var(--text);font-weight:600;">${esc(titleLine)}</div>` : ""}
+              <div class="sub">${[p.ean ? "EAN: " + p.ean : "без EAN", p.scannedBy || ""].filter(Boolean).map(esc).join(" · ")}</div>
+              ${p.problemNote ? `<div class="sub" style="color:var(--red);">⚠ ${esc(p.problemNote)}</div>` : ""}
+              ${p.comment ? `<div class="sub">💬 ${esc(p.comment)}</div>` : ""}
+            </div>`;
+          }).join("")
+        : `<div class="empty-state">Пока пусто — нажмите «Сканировать» или введите код вручную.</div>`;
+    }
+
+    // ---- 4. ПРОБЛЕМЫ (все приёмки) ----
+    async function loadProblems() {
+      setStatus("Загрузка проблемных мест…");
+      await loadAcceptances();
+      const withProb = state.acceptances.filter((a) => Number(a.problemCount) > 0);
+      const box = $("problemsList");
+      if (!withProb.length) {
+        box.innerHTML = `<div class="empty-state">Нерешённых проблемных мест нет 🎉</div>`;
+        return;
+      }
+      const chunks = [];
+      for (const a of withProb) {
+        try {
+          const res = await fetch(apiUrl({ action: "acceptance_detail", uid: a.uid }), { redirect: "follow" });
+          const data = await res.json();
+          const probs = (data.places || []).filter((p) => !p.deleted && p.problem && !p.problemResolved);
+          if (probs.length) {
+            chunks.push(`<div class="status" style="font-weight:700;margin-top:8px;">${esc(a.title)} (${probs.length})</div>`);
+            probs.forEach((p) => {
+              chunks.push(`
+                <div class="card problem" style="cursor:pointer;" onclick="openAcceptance('${esc(a.uid)}')">
+                  <div class="row"><b class="grow">№${p.position} · ${esc(placeNumber(p.raw))}</b><span class="badge err">ПРОБЛЕМА</span></div>
+                  <div class="sub">${esc(p.problemNote || "Без описания")}</div>
+                  <div class="sub">${[p.ean ? "EAN: " + p.ean : "", p.scannedBy || ""].filter(Boolean).map(esc).join(" · ")}</div>
+                </div>`);
+            });
+          }
+        } catch {}
+      }
+      box.innerHTML = chunks.join("") || `<div class="empty-state">Нерешённых проблемных мест нет.</div>`;
+    }
+
+    // ---- Shared Camera Scanner ----
+    async function startScanner(target, containerId, wrapEl) {
+      if (!window.Html5Qrcode) { alert("Сканер загружается — попробуйте через 2 секунды."); return; }
+      stopScanner();
+      state.scanningTarget = target;
+      wrapEl.classList.remove("hidden");
+      if (target === "acc") { $("toggleScanBtn").textContent = "⏹ Стоп"; renderStepBanner(); }
+      if (target === "blitz") $("blitzCamBtn").textContent = "⏹ Стоп";
+      try {
+        state.scanner = new Html5Qrcode(containerId);
+        await state.scanner.start(
+          { facingMode: "environment" },
+          { fps: 10, qrbox: { width: 250, height: 185 } },
+          (decodedText, result) => {
+            const now = Date.now();
+            if (decodedText === state.lastScanText && now - state.lastScanAt < 1800) return;
+            state.lastScanText = decodedText;
+            state.lastScanAt = now;
+            const fmt = result && result.result && result.result.format ? result.result.format.formatName : "QR_CODE";
+            if (target === "blitz") handleBlitzScan(decodedText);
+            else if (target === "join") {
+              const m = decodedText.match(/[?&]join=([^&]+)/) || decodedText.match(/DNSFLOW-JOIN\|([^|]+)/);
+              const uid = (m ? decodeURIComponent(m[1]) : "").trim();
+              if (uid) {
+                $("joinQrModal").classList.add("hidden");
+                stopScanner();
+                vibrateOk();
+                openAcceptance(uid);
+              } else {
+                setStatus("Это не QR приглашения в приёмку", "err");
+              }
+            }
+            else handleAccScan(decodedText, fmt);
+          },
+          () => {}
+        );
+      } catch (e) {
+        setStatus("Нет доступа к камере: " + e, "err");
+        stopScanner();
+      }
+    }
+
+    function stopScanner() {
+      state.scanningTarget = null;
+      $("toggleScanBtn").textContent = "📷 Сканировать";
+      $("blitzCamBtn").textContent = "📷 Сканер камеры";
+      $("scannerWrap").classList.add("hidden");
+      $("blitzScannerWrap").classList.add("hidden");
+      if (state.scanner) {
+        const sc = state.scanner;
+        state.scanner = null;
+        sc.stop().then(() => sc.clear()).catch(() => {});
+      }
+      renderStepBanner();
+    }
+
+    // ---- Fullscreen 1C Review ----
+    function openReview(startRaw = null) {
+      let active = state.places.filter((p) => !p.deleted);
+      if (!active.length) { alert("В приёмке пока нет мест."); return; }
+      // Exact Android PlaceOrder.rank: clean single-code QR first -> multi-code -> uncoded -> broken/manual GM
+      const placeRank = (p) => {
+        const note = String(p.problemNote || "").toLowerCase();
+        const manualGm = Boolean(p.manual) || note.includes("qr не восстановлен") || (p.format && p.format !== "QR_CODE" && note.includes("в 1с вручную"));
+        if (manualGm) return 3;
+        const hasCode = Boolean(p.markCode || p.ean || p.extraEans);
+        if (!hasCode) return 2;
+        const info = resolvePlaceProduct(p);
+        if (!p.markCode && String(info.code || "").includes(" / ")) return 1;
+        return 0;
+      };
+      let ordered = active.slice().sort((a, b) => placeRank(a) - placeRank(b));
+      if (!startRaw && state.splitParts > 1 && state.myPart > 0) {
+        const n = ordered.length;
+        ordered = ordered.filter((_, i) => Math.floor(i * state.splitParts / n) + 1 === state.myPart);
+      }
+      state.reviewList = ordered;
+      state.reviewIdx = startRaw
+        ? Math.max(0, ordered.findIndex((p) => p.raw === startRaw))
+        : Math.max(0, ordered.findIndex((p) => !p.verified));
+      stopScanner();
+      $("revHeaderTitle").textContent = state.splitParts > 1 && state.myPart > 0 ? `Коды для 1С · ${state.myPart}/${state.splitParts}` : "Коды для 1С";
+      $("reviewOverlay").classList.remove("hidden");
+      renderReviewFrame();
+    }
+
+    function renderReviewFrame() {
+      const list = state.reviewList;
+      if (state.reviewIdx >= list.length) {
+        $("reviewOverlay").classList.add("hidden");
+        setStatus("✓ Все коды показаны в 1С", "ok");
+        return;
+      }
+      const p = list[state.reviewIdx];
+      const info = resolvePlaceProduct(p);
+      const done = list.filter((x) => x.verified).length;
+      $("revProgress").style.width = (done / list.length * 100) + "%";
+      $("revCounter").textContent = `${state.reviewIdx + 1} / ${list.length}`;
+      $("revPlaceNum").textContent = `№${p.position} · ${placeNumber(p.raw)}`;
+      $("revMeta").textContent = [
+        info.code ? `Локальник: ${info.code}` : "",
+        info.name || "",
+        p.verified ? "✓ показан" : "",
+        p.comment || p.problemNote || "",
+      ].filter(Boolean).join(" · ");
+      const qrBox = $("revQrBox");
+      qrBox.innerHTML = makeQrImgHtml(p.raw, 8);
+      const eanWrap = $("revEanWrap");
+      if (p.ean && window.JsBarcode) {
+        eanWrap.classList.remove("hidden");
+        try {
+          const fmt = p.ean.length === 8 ? "EAN8" : (p.ean.length === 13 ? "EAN13" : "CODE128");
+          JsBarcode("#revEanSvg", p.ean, { format: fmt, displayValue: true, height: 68, width: 2 });
+        } catch {
+          try { JsBarcode("#revEanSvg", p.ean, { format: "CODE128", displayValue: true, height: 68 }); } catch {}
+        }
+      } else {
+        eanWrap.classList.add("hidden");
+      }
+      const mb = $("revMarkBox");
+      if (p.markCode) { mb.classList.remove("hidden"); mb.textContent = "Маркировка: " + p.markCode.slice(0, 32) + "…"; }
+      else mb.classList.add("hidden");
+      $("revPrevBtn").disabled = state.reviewIdx <= 0;
+      $("revNextBtn").textContent = state.reviewIdx === list.length - 1 ? "Готово" : "Далее";
+    }
+
+    // ---- Place Modal ----
+    window.openPlaceModal = (encRaw) => {
+      const p = state.places.find((x) => x.raw === decodeURIComponent(encRaw));
+      if (!p) return;
+      const info = resolvePlaceProduct(p);
+      state.editingRaw = p.raw;
+      $("placeModalTitle").textContent = `Место №${p.position} · ${placeNumber(p.raw)}`;
+      $("placeModalMeta").textContent = [
+        info.code ? `Локальник: ${info.code}` : "",
+        info.name || "",
+        `Отсканировал: ${p.scannedBy || "—"}`,
+      ].filter(Boolean).join(" · ");
+      $("pmEan").value = p.ean || "";
+      $("pmComment").value = p.comment || "";
+      $("pmProblem").checked = Boolean(p.problem);
+      $("pmProblemNote").value = p.problemNote || "";
+      $("pmVerified").checked = Boolean(p.verified);
+      $("placeModal").classList.remove("hidden");
+    };
+
+    // ---- Export CSV ----
+    function exportAccCsv() {
+      if (!state.acc) return;
+      const rows = [["№", "ГМ", "EAN", "Частей", "Кто", "Проблема", "Коммент", "В 1С"]];
+      state.places.filter((p) => !p.deleted).forEach((p) => {
+        rows.push([p.position, p.raw, p.ean || "", p.pieces || 1, p.scannedBy || "", p.problem ? (p.problemNote || "да") : "", p.comment || "", p.verified ? "да" : "нет"]);
+      });
+      const csv = "\uFEFF" + rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(";")).join("\n");
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = (state.acc.title || "priemka").replace(/[^\wа-яё -]+/gi, "_") + ".csv";
+      a.click();
+    }
+
+    // ---- Navigation ----
+    function switchTab(name) {
+      state.activeTab = name;
+      stopPolling();
+      stopScanner();
+      state.acc = null;
+      $("headerTitle").textContent = name === "find" ? "Где товар?" : (name === "cells" ? "Ячейки" : (name === "problems" ? "Проблемы" : "Приёмка"));
+      $("menuLabelsBtn").classList.toggle("hidden", name !== "cells");
+      $("cellsFab").classList.toggle("hidden", name !== "cells" || state.cellsSub !== "list");
+      ["find", "cells", "acceptances", "acc-detail", "problems"].forEach((t) => $("tab-" + t).classList.toggle("hidden", t !== name));
+      document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
+      if (name === "acceptances") loadAcceptances();
+      if (name === "problems") loadProblems();
+      if (name === "cells") renderCells();
+    }
+
+    // Wire events
+    document.querySelectorAll(".nav-btn").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
+    $("cellsSubListBtn").addEventListener("click", () => setCellsSub("list"));
+    $("cellsSubBlitzBtn").addEventListener("click", () => setCellsSub("blitz"));
+    document.querySelectorAll("#zoneChips .chip").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        state.zone = chip.dataset.zone;
+        document.querySelectorAll("#zoneChips .chip").forEach((c) => c.classList.toggle("active", c === chip));
+        renderCells();
+      });
+    });
+    document.querySelectorAll("#blitzModeToggle button").forEach((b) => b.addEventListener("click", () => setBlitzMode(b.dataset.bmode)));
+    document.querySelectorAll("#blitzKindRow button").forEach((b) => b.addEventListener("click", () => setBlitzKind(b.dataset.bkind)));
+    $("undoBtn").addEventListener("click", performUndo);
+    $("shelfFillBtn").addEventListener("click", () => {
+      const card = $("shelfContextCard");
+      state.blitzShelf = { code: card.dataset.code, zone: card.dataset.zone };
+      state.blitzAdded = 0;
+      state.blitzTaken = 0;
+      setCellsSub("blitz");
+    });
+    $("shelfPrintBtn").addEventListener("click", () => {
+      const code = $("shelfContextCard").dataset.code;
+      printLocalStickers(state.placements.filter((p) => !p.deleted && p.cellCode === code && p.productCode));
+    });
+    $("blitzResetBtn").addEventListener("click", () => { state.blitzShelf = null; state.blitzAdded = 0; state.blitzTaken = 0; renderBlitzItems(); });
+    $("blitzPickShelfBtn").addEventListener("click", () => {
+      const v = prompt("Введите код ячейки (например S-A1-08, G-A1-01, T-A1-01):", state.blitzShelf ? state.blitzShelf.code : "S-A1-01");
+      if (!v) return;
+      const code = v.trim().toUpperCase().replace(/^CELL:/, "");
+      state.blitzShelf = { code, zone: inferZone(code) };
+      state.blitzAdded = 0;
+      state.blitzTaken = 0;
+      renderBlitzItems();
+    });
+    $("blitzCamBtn").addEventListener("click", () => {
+      if (state.scanningTarget === "blitz") stopScanner();
+      else startScanner("blitz", "blitzScannerReader", $("blitzScannerWrap"));
+    });
+    $("blitzManualForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      handleBlitzScan($("blitzManualInput").value);
+      $("blitzManualInput").value = "";
+    });
+    $("cellsFab").addEventListener("click", () => openNewCellFor(""));
+    $("menuLabelsBtn").addEventListener("click", () => $("labelsModal").classList.remove("hidden"));
+    $("lblCloseBtn").addEventListener("click", () => $("labelsModal").classList.add("hidden"));
+    $("lblGenBtn").addEventListener("click", generateShelfLabels);
+
+    $("findForm").addEventListener("submit", (e) => { e.preventDefault(); renderFindResults($("codeInput").value); });
+    $("cellsFilter").addEventListener("input", renderCells);
+    $("refreshBtn").addEventListener("click", () => {
+      if (state.acc) syncAcceptance(true);
+      else if (state.activeTab === "acceptances") loadAcceptances();
+      else if (state.activeTab === "problems") loadProblems();
+      else loadSnapshot();
+    });
+
+    // Cell modal
+    $("cmCloseBtn").addEventListener("click", () => $("cellModal").classList.add("hidden"));
+    $("cmPrintBtn").addEventListener("click", () => {
+      const code = $("cmCode").value.replace(/\D+/g, "");
+      if (code) printLocalStickers([{ productCode: code, productName: $("cmName").value.trim() }]);
+    });
+    $("cmDeleteBtn").addEventListener("click", () => {
+      const p = state.placements.find((x) => x.remoteKey === state.editingCellKey);
+      if (!p || !confirm("Удалить товар из ячейки?")) return;
+      queueCellUpsert({ ...p, deleted: true });
+      $("cellModal").classList.add("hidden");
+    });
+    $("cellForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const rawCode = $("cmCode").value.trim();
+      const localQr = parseDnsLocalQr(rawCode);
+      const digits = rawCode.replace(/\D+/g, "");
+      const is7 = !localQr && /^\d{6,8}$/.test(digits);
+      const productCode = localQr || (is7 ? digits : "");
+      const ean = (!localQr && /^\d{8}$|^\d{12,13}$/.test(digits)) ? digits : null;
+      const kindSel = $("cmKind").value;
+      const notInCell = kindSel === "NOT_IN_CELL";
+      const kind = notInCell ? "PRODUCT" : kindSel;
+      const cellCode = notInCell ? null : ($("cmCell").value.trim().toUpperCase() || null);
+      if (!notInCell && !cellCode) { alert("Укажите код ячейки"); return; }
+      // If editing changed code/cell/kind, tombstone the old key and preserve EAN/merge qty!
+      let old = null;
+      if (state.editingCellKey) {
+        old = state.placements.find((x) => x.remoteKey === state.editingCellKey) || null;
+      }
+      const keptEan = ean || (old ? old.ean : null);
+      const newKey = productCode || keptEan || rawCode;
+      const newRk = `${newKey}|${notInCell ? "NOT_IN_CELL" : cellCode}|${kind}`;
+      let nextQty = Math.max(1, Number($("cmQty").value) || 1);
+      let nextName = $("cmName").value.trim() || (old ? old.productName : "");
+      if (old && old.remoteKey !== newRk) {
+        const existingTarget = state.placements.find((x) => !x.deleted && x.remoteKey === newRk);
+        if (existingTarget) {
+          nextQty = (Number(existingTarget.qty) || 1) + nextQty;
+          if (!nextName && existingTarget.productName) nextName = existingTarget.productName;
+        }
+        queueCellUpsert({ ...old, deleted: true });
+      }
+      queueCellUpsert({
+        productKey: newKey,
+        productCode,
+        ean: keptEan,
+        productName: nextName,
+        cellCode, zone: notInCell ? "" : $("cmZone").value,
+        kind, qty: nextQty,
+        notInCell, note: $("cmNote").value.trim(), deleted: false,
+      });
+      $("cellModal").classList.add("hidden");
+    });
+
+    // Acceptances events
+    $("newAccBtn").addEventListener("click", async () => {
+      ensureNamePrompt();
+      const now = new Date(); const pad = (n) => String(n).padStart(2, "0");
+      const title = `Приёмка ${pad(now.getDate())}.${pad(now.getMonth() + 1)}.${now.getFullYear()} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+      const uid = uuid();
+      state.acc = { uid, title, createdAt: Date.now(), finishedAt: null, participants: state.userName, splitParts: 0 };
+      state.places = []; state.dirtyPlaces = {}; state._pushSummary = true;
+      await syncAcceptance(false);
+      openAcceptance(uid);
+    });
+    $("joinByQrBtn").addEventListener("click", () => {
+      $("joinQrModal").classList.remove("hidden");
+      startScanner("join", "joinScannerReader", $("joinScannerWrap"));
+    });
+    $("joinCloseBtn").addEventListener("click", () => {
+      $("joinQrModal").classList.add("hidden");
+      stopScanner();
+    });
+    $("joinPasteBtn").addEventListener("click", () => {
+      $("joinQrModal").classList.add("hidden");
+      stopScanner();
+      const val = prompt("Вставьте ссылку или UID приёмки от коллеги:");
+      if (!val) return;
+      const m = val.match(/[?&]join=([^&]+)/) || val.match(/DNSFLOW-JOIN\|([^|]+)/);
+      openAcceptance((m ? decodeURIComponent(m[1]) : val).trim());
+    });
+    $("accBackBtn").addEventListener("click", () => switchTab("acceptances"));
+    $("toggleScanBtn").addEventListener("click", () => {
+      if (state.scanningTarget === "acc") stopScanner();
+      else startScanner("acc", "scannerReader", $("scannerWrap"));
+    });
+    $("openReviewBtn").addEventListener("click", () => openReview(null));
+    $("accPlaceSearch").addEventListener("input", renderAccDetail);
+    $("manualScanForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      handleAccScan($("manualScanInput").value, "MANUAL");
+      $("manualScanInput").value = "";
+    });
+    $("stepSkipBtn").addEventListener("click", () => { state.awaitingEanRaw = null; renderStepBanner(); });
+    $("stepProblemBtn").addEventListener("click", () => {
+      const p = state.places.find((x) => x.raw === state.awaitingEanRaw);
+      if (!p) return;
+      const note = prompt("Опишите проблему:", p.problemNote || "");
+      if (note !== null) upsertLocalPlace({ ...p, problem: true, problemNote: note.trim(), updatedAt: Date.now() });
+    });
+    $("stepCommentBtn").addEventListener("click", () => {
+      const p = state.places.find((x) => x.raw === state.awaitingEanRaw);
+      if (!p) return;
+      const note = prompt("Комментарий:", p.comment || "");
+      if (note !== null) upsertLocalPlace({ ...p, comment: note.trim(), updatedAt: Date.now() });
+    });
+    $("finishAccBtn").addEventListener("click", () => {
+      if (!state.acc) return;
+      state.acc.finishedAt = state.acc.finishedAt ? null : Date.now();
+      state._pushSummary = true; syncAcceptance(false); renderAccDetail();
+    });
+    $("accShareBtn").addEventListener("click", () => {
+      if (!state.acc) return;
+      const joinUrl = `https://smotree.github.io/DnsFlow/?join=${encodeURIComponent(state.acc.uid)}`;
+      $("shareQrBox").innerHTML = makeQrImgHtml(joinUrl, 7);
+      $("shareNativeBtn").onclick = () => {
+        if (navigator.share) navigator.share({ title: state.acc.title, text: "Присоединяйся к приёмке:", url: joinUrl }).catch(() => {});
+        else prompt("Скопируйте ссылку:", joinUrl);
+      };
+      $("shareModal").classList.remove("hidden");
+    });
+    $("shareCloseBtn").addEventListener("click", () => $("shareModal").classList.add("hidden"));
+    $("accSplitBtn").addEventListener("click", () => {
+      $("spParts").value = state.splitParts || 2;
+      $("spMine").value = state.myPart || 1;
+      $("splitModal").classList.remove("hidden");
+    });
+    $("spCloseBtn").addEventListener("click", () => $("splitModal").classList.add("hidden"));
+    $("spResetBtn").addEventListener("click", () => { state.splitParts = 0; state.myPart = 0; $("splitModal").classList.add("hidden"); renderAccDetail(); });
+    $("spApplyBtn").addEventListener("click", () => {
+      state.splitParts = Math.max(1, Math.min(5, Number($("spParts").value) || 2));
+      state.myPart = Math.max(0, Math.min(state.splitParts, Number($("spMine").value) || 1));
+      $("splitModal").classList.add("hidden"); renderAccDetail();
+    });
+    $("accCsvBtn").addEventListener("click", exportAccCsv);
+
+    // Place modal
+    $("pmCloseBtn").addEventListener("click", () => $("placeModal").classList.add("hidden"));
+    $("pmAddPieceBtn").addEventListener("click", () => {
+      const p = state.places.find((x) => x.raw === state.editingRaw);
+      if (!p) return;
+      upsertLocalPlace({ ...p, pieces: (p.pieces || 1) + 1, updatedAt: Date.now() });
+      $("placeModal").classList.add("hidden");
+    });
+    $("pmSaveBtn").addEventListener("click", () => {
+      const p = state.places.find((x) => x.raw === state.editingRaw);
+      if (!p) return;
+      upsertLocalPlace({
+        ...p, ean: $("pmEan").value.trim() || null, comment: $("pmComment").value.trim(),
+        problem: $("pmProblem").checked, problemNote: $("pmProblemNote").value.trim(),
+        verified: $("pmVerified").checked, updatedAt: Date.now(),
+      });
+      $("placeModal").classList.add("hidden");
+    });
+    $("pmDeleteBtn").addEventListener("click", () => {
+      const p = state.places.find((x) => x.raw === state.editingRaw);
+      if (!p || !confirm("Удалить место?")) return;
+      upsertLocalPlace({ ...p, deleted: true, updatedAt: Date.now() });
+      $("placeModal").classList.add("hidden");
+    });
+    $("pmShow1CBtn").addEventListener("click", () => { $("placeModal").classList.add("hidden"); openReview(state.editingRaw); });
+
+    // Review overlay
+    $("revCloseBtn").addEventListener("click", () => $("reviewOverlay").classList.add("hidden"));
+    $("revPrevBtn").addEventListener("click", () => { if (state.reviewIdx > 0) { state.reviewIdx--; renderReviewFrame(); } });
+    $("revNextBtn").addEventListener("click", () => {
+      const p = state.reviewList[state.reviewIdx];
+      if (p && !p.verified) upsertLocalPlace({ ...p, verified: true, updatedAt: Date.now() });
+      state.reviewIdx++; renderReviewFrame();
+    });
+    $("revProblemBtn").addEventListener("click", () => {
+      const p = state.reviewList[state.reviewIdx];
+      if (!p) return;
+      const note = prompt("Опишите проблему:", p.problemNote || "");
+      if (note !== null) { upsertLocalPlace({ ...p, problem: true, problemNote: note.trim(), updatedAt: Date.now() }); renderReviewFrame(); }
+    });
+    $("revCommentBtn").addEventListener("click", () => {
+      const p = state.reviewList[state.reviewIdx];
+      if (!p) return;
+      const note = prompt("Комментарий:", p.comment || "");
+      if (note !== null) { upsertLocalPlace({ ...p, comment: note.trim(), updatedAt: Date.now() }); renderReviewFrame(); }
+    });
+
+    // Settings
+    $("settingsBtn").addEventListener("click", () => {
+      $("userNameInput").value = state.userName;
+      $("bridgeUrlInput").value = state.bridgeUrl;
+      $("storeKeyInput").value = state.storeKey;
+      $("settingsModal").classList.remove("hidden");
+    });
+    $("closeSettingsBtn").addEventListener("click", () => $("settingsModal").classList.add("hidden"));
+    $("saveSettingsBtn").addEventListener("click", () => {
+      state.userName = $("userNameInput").value.trim() || "iPhone";
+      state.bridgeUrl = $("bridgeUrlInput").value.trim() || DEFAULT_BRIDGE;
+      state.storeKey = $("storeKeyInput").value.trim();
+      localStorage.setItem("dns_user_name", state.userName);
+      localStorage.setItem("dns_bridge_url", state.bridgeUrl);
+      localStorage.setItem("dns_store_key", state.storeKey);
+      $("settingsModal").classList.add("hidden");
+      if (state.acc) syncAcceptance(true);
+      else loadSnapshot();
+    });
+
+    // Deep links: ?code=5412466 or ?join=<uid> (unchanged!)
+    const params = new URLSearchParams(location.search);
+    const joinUid = params.get("join");
+    const initialCode = params.get("code");
+    if (joinUid) {
+      openAcceptance(joinUid.trim());
+    } else {
+      if (initialCode) $("codeInput").value = initialCode.replace(/\D+/g, "");
+      renderFindResults(initialCode || "");
+      loadSnapshot();
+      loadAcceptances().catch(() => {});
+    }
+  </script>
+</body>
+</html>
